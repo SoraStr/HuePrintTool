@@ -8,6 +8,7 @@ import {
   formatProtocolLabel,
   getPresetScheduleSpec,
   groupSamplesByCell,
+  isTopNeighborsBelowCutoff,
   loadDemoScenarios,
   loadThresholds,
   redactSecrets,
@@ -1470,9 +1471,15 @@ export function renderTuiFrame(
           ? loc === "zh-CN"
             ? "按 r 深度复核 (+30 次) 确认变体差异"
             : "Press r for deep confirm (+30 calls) to confirm variant"
-          : loc === "zh-CN"
-            ? "按 r 深度复核 (+30 次) 锁定真实模型"
-            : "Press r for deep confirm (+30 calls)"
+          : (report.attributionGate
+              ? !report.attributionGate.passed
+              : isTopNeighborsBelowCutoff(report.topCandidates, 10))
+            ? loc === "zh-CN"
+              ? "按 r 深度复核 (+30 次) 复核路由特征"
+              : "Press r for deep confirm (+30 calls)"
+            : loc === "zh-CN"
+              ? "按 r 深度复核 (+30 次) 锁定真实模型"
+              : "Press r for deep confirm (+30 calls)"
         : undefined;
       bodyLines.push(
         ...renderMasterDetail({
@@ -1508,9 +1515,11 @@ export function renderTuiFrame(
           renderDetail: (rightW, bud) =>
             renderLeaderboard({
               candidates: report.topCandidates,
+              verdict: report.verdict,
               claimedModelId: report.claimedModelResolved?.modelId ?? report.claimedModelInput,
               metric: report.thresholdUsed.metric,
-              attributionTentative: report.verdict === "mismatch" && report.attributionConfirmed === false,
+              attributionTentative: report.verdict !== "match" && report.attributionConfirmed === false,
+              attributionGate: report.attributionGate,
               locale: loc,
               colorMode: mode,
               theme,
@@ -1582,9 +1591,11 @@ export function renderTuiFrame(
       bodyLines.push(
         ...renderLeaderboard({
           candidates: report.topCandidates,
+          verdict: report.verdict,
           claimedModelId: report.claimedModelResolved?.modelId ?? report.claimedModelInput,
           metric: report.thresholdUsed.metric,
-          attributionTentative: report.verdict === "mismatch" && report.attributionConfirmed === false,
+          attributionTentative: report.verdict !== "match" && report.attributionConfirmed === false,
+          attributionGate: report.attributionGate,
           locale: loc,
           colorMode: mode,
           theme,

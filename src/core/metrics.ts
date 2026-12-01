@@ -237,6 +237,51 @@ export function energyDistance3d(
   return [res.eRaw, res.eNorm, res.eReg];
 }
 
+/**
+ * Unbiased within-cell Gini dispersion E[||X - X'||_2] over already-scaled RGB100 coordinates.
+ * Requires at least 2 points; returns null otherwise.
+ */
+export function unbiasedWithinDispersion(
+  pts: readonly [number, number, number][]
+): number | null {
+  if (!pts || pts.length < 2) return null;
+  const n = pts.length;
+  let sum = 0.0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = pts[j];
+      const dx = a[0] - b[0];
+      const dy = a[1] - b[1];
+      const dz = a[2] - b[2];
+      sum += Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+  }
+  return (2.0 * sum) / (n * (n - 1));
+}
+
+/**
+ * Computes mean normalized within-cell excess dispersion between query and reference cells
+ * in RGB100 coordinates: mean((D_query - D_ref) / (max(D_query, D_ref) + delta0)).
+ */
+export function computeExcessDispersion(
+  refCells: Record<string, CellSummary>,
+  queryCells: Record<string, CellSummary>,
+  delta0 = ENERGY_DELTA0
+): number | null {
+  const deltas: number[] = [];
+  for (const [ck, qCell] of Object.entries(queryCells)) {
+    const rCell = refCells[ck];
+    if (!rCell) continue;
+    const dQ = unbiasedWithinDispersion(qCell.rgb_arr);
+    const dR = unbiasedWithinDispersion(rCell.rgb_arr);
+    if (dQ === null || dR === null) continue;
+    deltas.push((dQ - dR) / (Math.max(dQ, dR) + delta0));
+  }
+  if (deltas.length === 0) return null;
+  return deltas.reduce((acc, v) => acc + v, 0) / deltas.length;
+}
+
 // ---------------------------------------------------------------------------
 // 3x3 Symmetric Matrix Square Root & Bures-Wasserstein W2
 // ---------------------------------------------------------------------------
@@ -778,6 +823,87 @@ export function median(values: readonly number[]): number | null {
   return s.length % 2 === 1 ? s[mid] : 0.5 * (s[mid - 1] + s[mid]);
 }
 
+function classifyResponseIdPrefix(rid: string): "resp_" | "chatcmpl-" | "msg_" | "gen-" | "other" {
+  if (rid.startsWith("resp_")) return "resp_";
+  if (rid.startsWith("chatcmpl-")) return "chatcmpl-";
+  if (rid.startsWith("msg_")) return "msg_";
+  if (rid.startsWith("gen-")) return "gen-";
+  return "other";
+}
+
+/** Return the split summary when matching response IDs form >=2 size/shape buckets spanning `>= minGap` chars. */
+function findIdLengthSplit(
+  ids: readonly string[],
+  prefix: string,
+  minGap: number,
+  labelFn: (rid: string) => string
+): string | null {
+  const matched = ids.filter((rid) => rid.startsWith(prefix));
+  if (matched.length < 6) return null;
+  const buckets = new Map<string, { len: number; count: number }>();
+  for (const rid of matched) {
+    const key = labelFn(rid);
+    const cur = buckets.get(key);
+    if (cur) cur.count += 1;
+    else buckets.set(key, { len: rid.length, count: 1 });
+  }
+  const sig = [...buckets.entries()]
+    .filter(([, v]) => v.count >= 2)
+    .sort((a, b) => b[1].count - a[1].count);
+  if (sig.length < 2) return null;
+  const lens = sig.map(([, v]) => v.len);
+  if (Math.max(...lens) - Math.min(...lens) < minGap) return null;
+  return sig
+    .slice(0, 3)
+    .map(([k, v]) => `${k} × ${v.count}`)
+    .join(" vs ");
+}
+
+function detectResponseIdFormatSplit(samples: readonly ProbeSample[]): string | null {
+  const byProto = new Map<string, string[]>();
+  for (const s of samples) {
+    const rid = typeof s.response_id === "string" ? s.response_id.trim() : "";
+    if (!rid) continue;
+    const proto = (s.protocol ?? "default").trim().toLowerCase() || "default";
+    let list = byProto.get(proto);
+    if (!list) {
+      list = [];
+      byProto.set(proto, list);
+    }
+    list.push(rid);
+  }
+
+  for (const ids of byProto.values()) {
+    if (ids.length < 6) continue;
+
+    // 1. Cross-prefix family split within the same protocol (e.g. resp_ vs chatcmpl-)
+    const prefixCounts = new Map<string, number>();
+    for (const rid of ids) {
+      const fam = classifyResponseIdPrefix(rid);
+      prefixCounts.set(fam, (prefixCounts.get(fam) ?? 0) + 1);
+    }
+    const significantPrefixes = [...prefixCounts.entries()]
+      .filter(([, cnt]) => cnt >= 2)
+      .sort((a, b) => b[1] - a[1]);
+    if (significantPrefixes.length >= 2) {
+      return significantPrefixes
+        .slice(0, 3)
+        .map(([k, n]) => `${k} × ${n}`)
+        .join(" vs ");
+    }
+
+    // 2. Structural length splits within homogeneous ID families
+    const respSplit = findIdLengthSplit(ids, "resp_", 2, (rid) =>
+      rid.startsWith("resp_0") && rid.length === 55 ? "resp_0[55]" : `resp_[${rid.length}]`
+    );
+    if (respSplit) return respSplit;
+
+    const chatSplit = findIdLengthSplit(ids, "chatcmpl-", 4, (rid) => `chatcmpl-[${rid.length}]`);
+    if (chatSplit) return chatSplit;
+  }
+  return null;
+}
+
 export function detectQueryAnomalies(
   samples: readonly ProbeSample[],
   options: {
@@ -790,7 +916,8 @@ export function detectQueryAnomalies(
     includeReasoningTraces?: boolean;
   } = {}
 ): AnomalyItem[] {
-  const dict = getDictionary(options.locale ?? "en-US");
+  const locale = options.locale ?? "en-US";
+  const dict = getDictionary(locale);
   const anomalies: AnomalyItem[] = [];
   if (samples.length === 0) return anomalies;
 
@@ -858,6 +985,83 @@ export function detectQueryAnomalies(
         share,
       });
     }
+  }
+
+  // Hidden system prompt injection & bimodal upstream telemetry screens
+  const modelHint = [
+    options.claimedModel ?? "",
+    ...new Set(samples.map((s) => s.reported_model).filter((v): v is string => Boolean(v))),
+  ].join(" ");
+  const isMultiAgentModel = /multi-agent/i.test(modelHint);
+  const hasElevatedNativeInput = /(?:^|[\/-])pro(?:$|-)|grok-4\.[5-9]/i.test(modelHint);
+  const withInput = samples.filter(
+    (s) =>
+      typeof s.usage?.input_tokens === "number" &&
+      Number.isFinite(s.usage.input_tokens) &&
+      s.usage.input_tokens > 0
+  );
+
+  if (!isMultiAgentModel && withInput.length >= 4) {
+    const injectCutoff = hasElevatedNativeInput ? 2400 : 600;
+    const injectedSamples = withInput.filter((s) => (s.usage?.input_tokens ?? 0) >= injectCutoff);
+    if (injectedSamples.length >= Math.max(2, Math.ceil(withInput.length * 0.1))) {
+      const medInjected = Math.round(median(injectedSamples.map((s) => s.usage!.input_tokens!)) ?? 0);
+      const cachedVals = injectedSamples
+        .map((s) => s.usage?.cached_tokens)
+        .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 100);
+      const medCached =
+        cachedVals.length >= Math.max(2, Math.ceil(injectedSamples.length * 0.1))
+          ? Math.round(median(cachedVals) ?? 0)
+          : null;
+      const share = injectedSamples.length / withInput.length;
+      const pct = `${(share * 100).toFixed(1)}%`;
+      anomalies.push({
+        code: "injected_system_prompt",
+        severity: medInjected >= 2000 ? "warning" : "info",
+        title: dict.anomalies.injected_system_prompt.title,
+        detail: dict.anomalies.injected_system_prompt.detail(
+          injectedSamples.length,
+          pct,
+          medInjected,
+          medCached
+        ),
+        count: injectedSamples.length,
+        share,
+      });
+    }
+  }
+
+  const mixedReasons: string[] = [];
+  if (!isMultiAgentModel && withInput.length >= 4) {
+    const lowBand = withInput.filter((s) => s.usage!.input_tokens! <= 300);
+    const highBand = withInput.filter((s) => s.usage!.input_tokens! >= 600);
+    if (lowBand.length >= 2 && highBand.length >= 2) {
+      const medLow = median(lowBand.map((s) => s.usage!.input_tokens!));
+      const medHigh = median(highBand.map((s) => s.usage!.input_tokens!));
+      if (medLow != null && medHigh != null && medHigh / medLow >= 4 && medHigh - medLow >= 400) {
+        mixedReasons.push(
+          locale === "zh-CN"
+            ? `输入 Token 双峰断层（约 ${Math.round(medHigh)} × ${highBand.length} 次 vs 约 ${Math.round(medLow)} × ${lowBand.length} 次）`
+            : `bimodal input_tokens (~${Math.round(medHigh)} × ${highBand.length} vs ~${Math.round(medLow)} × ${lowBand.length})`
+        );
+      }
+    }
+  }
+  const idSplitDesc = detectResponseIdFormatSplit(samples);
+  if (idSplitDesc) {
+    mixedReasons.push(
+      locale === "zh-CN"
+        ? `response_id 格式分裂（${idSplitDesc}）`
+        : `split response_id shapes (${idSplitDesc})`
+    );
+  }
+  if (mixedReasons.length > 0) {
+    anomalies.push({
+      code: "mixed_upstream_telemetry",
+      severity: "warning",
+      title: dict.anomalies.mixed_upstream_telemetry.title,
+      detail: dict.anomalies.mixed_upstream_telemetry.detail(mixedReasons),
+    });
   }
 
   // Response caching screen at T=1.0

@@ -2,6 +2,7 @@ import {
   computeCellDistance,
   formatBindingLabel,
   formatProtocolLabel,
+  getLowNeighborNotice,
   getQuantTwinNotice,
   groupSamplesByCell,
   isQuantTwinModel,
@@ -11,6 +12,7 @@ import {
   summarizeReferenceCell,
 } from "../core/index.js";
 import type {
+  AttributionGateResult,
   CandidateMatch,
   CellSummary,
   CompareReport,
@@ -1962,9 +1964,11 @@ export function renderThresholdGauge(options: {
 
 export function renderLeaderboard(options: {
   candidates: readonly CandidateMatch[];
+  verdict?: VerificationReport["verdict"];
   claimedModelId?: string | null;
   metric?: "u_reg_clipped" | "energy_reg";
   attributionTentative?: boolean;
+  attributionGate?: AttributionGateResult;
   locale?: Locale;
   colorMode?: ColorMode;
   theme?: TerminalTheme;
@@ -1981,24 +1985,50 @@ export function renderLeaderboard(options: {
   const w = maxWidth ?? 96;
   const showTitle = maxHeight === undefined || maxHeight >= 6;
 
+  const lowNeighborText = getLowNeighborNotice(options.candidates, locale, {
+    verdict: options.verdict,
+    topN: 10,
+    attributionGate: options.attributionGate,
+  });
   // Quantization-twin caveat: GPT-6.1 Sol / GPT-6 Astra within Top-10 → cannot always be told apart.
   // Neutral secondary text; only the leading "≈" glyph carries the warning ink.
   const twinSegments = getQuantTwinNotice(options.candidates, locale, 10);
+  const maxNoteBudget =
+    maxHeight !== undefined
+      ? maxHeight >= 4
+        ? Math.max(0, maxHeight - (showTitle ? 1 : 0) - 1)
+        : 0
+      : 6;
   const noteLines: string[] = [];
-  if (twinSegments && (maxHeight === undefined || maxHeight >= 4)) {
-    const plain = twinSegments.map((sg) => sg.text).join("");
-    const names = twinSegments.filter((sg) => sg.strong).map((sg) => sg.text);
-    const wrapped = wrapPlainText(plain, Math.max(16, w - 6), 3);
-    // SGR prefix that resumes the secondary tone after an emphasized model name
-    const resumeSecondary = mode === "none" ? "" : styleText("\u0000", mode, pal.secondary).split("\u0000")[0];
-    wrapped.forEach((ln, i) => {
-      let body = styleText(ln, mode, pal.secondary);
-      for (const nm of names) {
-        body = body.split(nm).join(styleText(nm, mode, { ...pal.primary, bold: true }) + resumeSecondary);
-      }
-      const lead = i === 0 ? styleText("≈", mode, { ...pal.warning, bold: true }) : " ";
-      noteLines.push(`  ${lead} ${body}`);
-    });
+
+  if (maxNoteBudget > 0) {
+    const bothActive = Boolean(lowNeighborText) && Boolean(twinSegments);
+    const lowCap = bothActive ? Math.max(1, Math.floor(maxNoteBudget / 2)) : Math.min(3, maxNoteBudget);
+
+    if (lowNeighborText) {
+      const wrappedLow = wrapPlainText(lowNeighborText, Math.max(16, w - 6), lowCap);
+      wrappedLow.forEach((ln, i) => {
+        const lead = i === 0 ? styleText("∅", mode, { ...pal.warning, bold: true }) : " ";
+        noteLines.push(`  ${lead} ${styleText(ln, mode, pal.secondary)}`);
+      });
+    }
+
+    const remTwinCap = Math.min(3, maxNoteBudget - noteLines.length);
+    if (twinSegments && remTwinCap > 0) {
+      const plain = twinSegments.map((sg) => sg.text).join("");
+      const names = twinSegments.filter((sg) => sg.strong).map((sg) => sg.text);
+      const wrapped = wrapPlainText(plain, Math.max(16, w - 6), remTwinCap);
+      // SGR prefix that resumes the secondary tone after an emphasized model name
+      const resumeSecondary = mode === "none" ? "" : styleText("\u0000", mode, pal.secondary).split("\u0000")[0];
+      wrapped.forEach((ln, i) => {
+        let body = styleText(ln, mode, pal.secondary);
+        for (const nm of names) {
+          body = body.split(nm).join(styleText(nm, mode, { ...pal.primary, bold: true }) + resumeSecondary);
+        }
+        const lead = i === 0 ? styleText("≈", mode, { ...pal.warning, bold: true }) : " ";
+        noteLines.push(`  ${lead} ${body}`);
+      });
+    }
   }
   const noteH = noteLines.length;
 
@@ -2056,7 +2086,7 @@ export function renderLeaderboard(options: {
         style: pal.border,
       });
     }
-    if (trueRank === 1 && !options.attributionTentative && w >= 54) {
+    if (trueRank === 1 && !options.attributionTentative && !lowNeighborText && w >= 54) {
       bs.push({
         text: locale === "zh-CN" ? "[最像]" : w >= 90 ? "[Closest]" : "[Top]",
         style: pal.success,
@@ -2347,9 +2377,11 @@ export function renderVerificationReport(
     lines.push(
       ...renderLeaderboard({
         candidates: report.topCandidates,
+        verdict: report.verdict,
         claimedModelId: report.claimedModelResolved?.modelId ?? report.claimedModelInput,
         metric: report.thresholdUsed.metric,
-        attributionTentative: report.verdict === "mismatch" && report.attributionConfirmed === false,
+        attributionTentative: report.verdict !== "match" && report.attributionConfirmed === false,
+        attributionGate: report.attributionGate,
         locale,
         colorMode: mode,
         theme,

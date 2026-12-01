@@ -310,6 +310,25 @@ export interface CollectResult {
 export type VerdictLevel = "match" | "suspicious" | "mismatch" | "unknown";
 export type CompareVerdictLevel = "same_model" | "drifted" | "different_model" | "insufficient_data";
 
+export type AttributionMode = "quick" | "stealth" | "standard" | "deep";
+export type AttributionGateReason =
+  | "mode_cutoff"
+  | "small_n_rescue"
+  | "below_cutoff"
+  | "excess_dispersion";
+
+export interface AttributionGateResult {
+  policy: "abg-core";
+  mode: AttributionMode;
+  modeCutoff: number;
+  passed: boolean;
+  reason: AttributionGateReason;
+  refMedianN: number | null;
+  top1ScoreU: number | null;
+  gap12: number | null;
+  excessDispersion: number | null;
+}
+
 export interface CandidateMatch {
   modelId: string;
   displayName: string;
@@ -328,6 +347,8 @@ export interface AnomalyItem {
   code:
     | "unrequested_reasoning_traces"
     | "hidden_token_overhead"
+    | "injected_system_prompt"
+    | "mixed_upstream_telemetry"
     | "response_caching_suspect"
     | "low_entropy_replay_suspect"
     | "t0_non_determinism"
@@ -358,6 +379,7 @@ export interface VerificationReport {
   recommendStage2: boolean;
   attributionMetric?: "energy_hybrid";
   attributionConfirmed?: boolean;
+  attributionGate?: AttributionGateResult;
   stageUsed: "stage1" | "stage2" | "custom";
   thresholdUsed: {
     protocol: string;

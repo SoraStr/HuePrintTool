@@ -1,4 +1,12 @@
-import type { ApiProtocol, CompareVerdictLevel, Locale, NormalizedProtocol, VerdictLevel } from "./types.js";
+import type {
+  ApiProtocol,
+  AttributionGateResult,
+  AttributionMode,
+  CompareVerdictLevel,
+  Locale,
+  NormalizedProtocol,
+  VerdictLevel,
+} from "./types.js";
 
 export interface I18nDictionary {
   locale: Locale;
@@ -9,12 +17,15 @@ export interface I18nDictionary {
     match: (claimed: string, score: number) => string;
     matchWithSurfaceDrift: (claimed: string, score: number) => string;
     suspicious: (claimed: string, top: string) => string;
+    suspiciousLowNeighbors: (claimed: string) => string;
     sameModelVariant: (claimed: string, top: string) => string;
     mismatchSwap: (claimed: string, top: string) => string;
     mismatchDowngrade: (claimed: string, top: string) => string;
     mismatchTentative: (claimed: string) => string;
     mismatchUnknown: (claimed: string) => string;
+    mismatchLowNeighbors: (claimed: string) => string;
     unknownModel: (claimed: string, top: string | null) => string;
+    unknownModelLowNeighbors: (claimed: string) => string;
     unknownStealthMissing: (claimed: string) => string;
     insufficientData: () => string;
   };
@@ -22,13 +33,16 @@ export interface I18nDictionary {
     match: (claimed: string, energy: number, tau: number, pVal: number | null) => string;
     matchWithSurfaceDrift: (claimed: string, energy: number, tau: number, hexJsd: number) => string;
     suspicious: (claimed: string, energy: number, tau: number, top: string, recommendStage2: boolean) => string;
+    suspiciousLowNeighbors: (claimed: string, energy: number, tau: number, recommendStage2: boolean, gate?: AttributionGateResult) => string;
     sameModelVariant: (claimed: string, top: string, claimedDist: number, tau: number, topEnergy: number, recommendStage2: boolean, unlistedClaimed?: boolean) => string;
     mismatchSwap: (claimed: string, top: string, topScore: number, claimedEnergy: number, topEnergy: number) => string;
     mismatchDowngrade: (claimed: string, top: string, family: string, claimedEnergy: number, topEnergy: number) => string;
     mismatchTentative: (claimed: string, claimedEnergy: number, tau: number, top: string) => string;
     mismatchNoMatch: (claimed: string, claimedEnergy: number, tau: number) => string;
+    mismatchLowNeighbors: (claimed: string, claimedEnergy: number, tau: number, recommendStage2: boolean, gate?: AttributionGateResult) => string;
     unknownModel: (claimed: string, top: string | null, topScore: number | null) => string;
-    unknownStealthMissing: (claimed: string, top: string | null, topScore: number | null) => string;
+    unknownModelLowNeighbors: (claimed: string, gate?: AttributionGateResult) => string;
+    unknownStealthMissing: (claimed: string, top: string | null, topScore: number | null, lowNeighbors?: boolean, gate?: AttributionGateResult) => string;
     insufficientData: (validCells: number) => string;
   };
   compareHeadlines: {
@@ -46,6 +60,11 @@ export interface I18nDictionary {
   anomalies: {
     unrequested_reasoning_traces: { title: string; detail: (count: number, pct: string) => string };
     hidden_token_overhead: { title: string; detail: (count: number, pct: string) => string };
+    injected_system_prompt: {
+      title: string;
+      detail: (count: number, pct: string, medTokens: number, medCached: number | null) => string;
+    };
+    mixed_upstream_telemetry: { title: string; detail: (reasons: string[]) => string };
     response_caching_suspect: { title: string; detail: (cells: string[]) => string };
     low_entropy_replay_suspect: { title: string; detail: (qEnt: string, rEnt: string) => string };
     t0_non_determinism: { title: string; detail: (cells: number) => string };
@@ -93,12 +112,20 @@ const EN_US: I18nDictionary = {
     matchWithSurfaceDrift: (claimed, score) =>
       `Matches ${claimed} — format drift (${score}/100)`,
     suspicious: (claimed) => `Borderline match for ${claimed}`,
+    suspiciousLowNeighbors: (claimed) =>
+      `Borderline match for ${claimed} — No close model in library / gateway uses mixed routing`,
     sameModelVariant: (_claimed, top) => `Same model (suspected variant): closer to ${top}`,
     mismatchSwap: (_claimed, top) => `Likely swapped to ${top}`,
-    mismatchDowngrade: (_claimed, top) => `Likely downgraded to ${top}`,
+    mismatchDowngrade: (_claimed, top) => `Likely substituted with same-family ${top}`,
     mismatchTentative: (claimed) => `Does not match ${claimed}`,
     mismatchUnknown: (claimed) => `Does not match ${claimed}`,
+    mismatchLowNeighbors: (claimed) =>
+      `Does not match ${claimed} — No close model in library / gateway uses mixed routing`,
     unknownModel: (claimed) => `Unlisted model: ${claimed}`,
+    unknownModelLowNeighbors: (claimed) =>
+      claimed
+        ? `Unlisted model: ${claimed} — No close model in library / gateway uses mixed routing`
+        : "No close model in library / gateway uses mixed routing",
     unknownStealthMissing: (claimed) => `No Stealth baseline for ${claimed}`,
     insufficientData: () => "Insufficient valid responses to verify",
   },
@@ -109,6 +136,8 @@ const EN_US: I18nDictionary = {
       `Core colors match ${claimed} (${energy.toFixed(4)} <= ${tau.toFixed(4)}), with minor gateway formatting drift (Hex JSD ${hexJsd.toFixed(3)}).`,
     suspicious: (claimed, energy, tau, top, recS2) =>
       `Distance to ${claimed} (${energy.toFixed(4)}) sits near cutoff (${tau.toFixed(4)}); closest candidate is ${top}.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
+    suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate) =>
+      `Distance to ${claimed} (${energy.toFixed(4)}) sits near cutoff (${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
     sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted) =>
       unlisted
         ? `No dedicated baseline for ${claimed}; probe distribution aligns with its GPT base/Pro counterpart ${top} (${claimedDist.toFixed(4)} vs cutoff ${tau.toFixed(4)}).${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`
@@ -121,12 +150,19 @@ const EN_US: I18nDictionary = {
       `Clearly diverges from ${claimed} (${claimedEnergy.toFixed(4)} > ${tau.toFixed(4)}). Quick screen has too few samples to lock the actual model — run deep confirmation (+30 calls).`,
     mismatchNoMatch: (claimed, claimedEnergy, tau) =>
       `Clearly diverges from ${claimed} (${claimedEnergy.toFixed(4)} > ${tau.toFixed(4)}), with no close match in the library.`,
+    mismatchLowNeighbors: (claimed, claimedEnergy, tau, recS2, gate) =>
+      `Clearly diverges from ${claimed} (${claimedEnergy.toFixed(4)} > ${tau.toFixed(4)}), and ${formatLowNeighborReason("en-US", gate)}.${recS2 ? " Run deep confirmation (+30 calls) to verify." : ""}`,
     unknownModel: (claimed, top, topScore) =>
       top
         ? `No baseline on file for "${claimed}". Closest known model: ${top} (${topScore}/100).`
         : `No baseline on file for "${claimed}". Save this probe as a custom baseline.`,
-    unknownStealthMissing: (claimed, top, topScore) =>
-      `"${claimed}" is in the reference library, but has no Stealth (implicit CSS/JSON) baseline yet. Switch to Quick/Standard/Deep mode or enroll a Stealth baseline.${top ? ` Closest Stealth-enrolled model: ${top} (${topScore}/100).` : ""}`,
+    unknownModelLowNeighbors: (claimed, gate) =>
+      `No baseline on file for "${claimed}", and ${formatLowNeighborReason("en-US", gate)}.`,
+    unknownStealthMissing: (claimed, top, topScore, lowNeighbors, gate) => {
+      const reason = formatLowNeighborReason("en-US", gate);
+      const capReason = reason.charAt(0).toUpperCase() + reason.slice(1);
+      return `"${claimed}" is in the reference library, but has no Stealth (implicit CSS/JSON) baseline yet. Switch to Quick/Standard/Deep mode or enroll a Stealth baseline.${lowNeighbors ? ` ${capReason}.` : top ? ` Closest Stealth-enrolled model: ${top} (${topScore}/100).` : ""}`;
+    },
     insufficientData: (validCells) =>
       `Only ${validCells} valid probe cell(s) collected; at least 2 valid cells are required.`,
   },
@@ -154,6 +190,16 @@ const EN_US: I18nDictionary = {
     hidden_token_overhead: {
       title: "High output token overhead",
       detail: (count, pct) => `${count} response(s) (${pct}) emitted >35 output tokens without visible reasoning tags.`,
+    },
+    injected_system_prompt: {
+      title: "Hidden system prompt injection suspected",
+      detail: (count, pct, medTokens, medCached) =>
+        `${count} response(s) (${pct}) billed ~${medTokens} input tokens${medCached != null ? ` (~${medCached} cached)` : ""} vs. ~60–150 expected for raw HuePrint probes — typical of Codex/IDE OAuth pools prepending fixed instructions, which can skew standard color priors (verify with Stealth mode).`,
+    },
+    mixed_upstream_telemetry: {
+      title: "Multi-channel mixed routing detected",
+      detail: (reasons) =>
+        `Request telemetry split across distinct upstream channels within one run (${reasons.join("; ")}), indicating mixed-pool or sticky-hash routing.`,
     },
     response_caching_suspect: {
       title: "Suspected response caching",
@@ -221,12 +267,20 @@ const ZH_CN: I18nDictionary = {
     matchWithSurfaceDrift: (claimed, score) =>
       `与 ${claimed} 一致 存在格式漂移（${score}/100）`,
     suspicious: (claimed) => `与 ${claimed} 差异临界`,
+    suspiciousLowNeighbors: (claimed) =>
+      `与 ${claimed} 差异临界 · 指纹库无相近模型/该网关采用混合路由`,
     sameModelVariant: (_claimed, top) => `同模型（疑似变体）：更接近 ${top}`,
     mismatchSwap: (_claimed, top) => `疑似替换为 ${top}`,
-    mismatchDowngrade: (_claimed, top) => `疑似降级为 ${top}`,
+    mismatchDowngrade: (_claimed, top) => `疑似替换为同家族模型 ${top}`,
     mismatchTentative: (claimed) => `与 ${claimed} 不符`,
     mismatchUnknown: (claimed) => `与 ${claimed} 不符`,
+    mismatchLowNeighbors: (claimed) =>
+      `与 ${claimed} 不符 · 指纹库无相近模型/该网关采用混合路由`,
     unknownModel: (claimed) => `未收录模型：${claimed}`,
+    unknownModelLowNeighbors: (claimed) =>
+      claimed
+        ? `未收录模型：${claimed} · 指纹库无相近模型/该网关采用混合路由`
+        : "指纹库无相近模型/该网关采用混合路由",
     unknownStealthMissing: (claimed) => `${claimed} 缺少隐蔽探针基线`,
     insufficientData: () => "有效颜色样本不足，无法完成校验",
   },
@@ -237,6 +291,8 @@ const ZH_CN: I18nDictionary = {
       `核心色彩与 ${claimed} 一致（距离 ${energy.toFixed(4)} <= ${tau.toFixed(4)}），仅输出格式有轻微网关差异（Hex JSD ${hexJsd.toFixed(3)}）。`,
     suspicious: (claimed, energy, tau, top, recS2) =>
       `与 ${claimed} 的距离（${energy.toFixed(4)}）接近阈值（${tau.toFixed(4)}），目前最接近 ${top}。${recS2 ? "建议执行深度复核（+30 次）确认。" : ""}`,
+    suspiciousLowNeighbors: (claimed, energy, tau, recS2, gate) =>
+      `与 ${claimed} 的距离（${energy.toFixed(4)}）接近阈值（${tau.toFixed(4)}），且 ${formatLowNeighborReason("zh-CN", gate)}。${recS2 ? "建议执行深度复核（+30 次）确认。" : ""}`,
     sameModelVariant: (claimed, top, claimedDist, tau, topEnergy, recS2, unlisted) =>
       unlisted
         ? `指纹库暂无 ${claimed} 的独立基线，实测分布与同底座 GPT 变体 ${top} 高度接近（距离 ${claimedDist.toFixed(4)} vs 阈值 ${tau.toFixed(4)}）。${recS2 ? "建议执行深度复核（+30 次）进一步确认。" : ""}`
@@ -249,12 +305,16 @@ const ZH_CN: I18nDictionary = {
       `实测色彩明显偏离 ${claimed}（距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}）。当前快速初筛样本较少，暂无法锁定真实模型，建议执行深度复核（+30 次）确认。`,
     mismatchNoMatch: (claimed, claimedEnergy, tau) =>
       `实测色彩明显偏离 ${claimed}（距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），且指纹库中暂无高度匹配的已知模型。`,
+    mismatchLowNeighbors: (claimed, claimedEnergy, tau, recS2, gate) =>
+      `实测色彩明显偏离 ${claimed}（距离 ${claimedEnergy.toFixed(4)} > 阈值 ${tau.toFixed(4)}），且 ${formatLowNeighborReason("zh-CN", gate)}。${recS2 ? "建议执行深度复核（+30 次）进一步确认。" : ""}`,
     unknownModel: (claimed, top, topScore) =>
       top
         ? `指纹库暂无 "${claimed}" 的基线，当前最接近 ${top}（${topScore}/100）。`
         : `指纹库暂无 "${claimed}" 的基线，可将其保存为自定义基线。`,
-    unknownStealthMissing: (claimed, top, topScore) =>
-      `"${claimed}" 已收录在标准指纹库中，但暂无隐蔽（Stealth CSS/JSON）基线。请改用快速/标准/深度模式，或先录入隐蔽基线。${top ? `当前最接近的已收录隐蔽模型：${top}（${topScore}/100）。` : ""}`,
+    unknownModelLowNeighbors: (claimed, gate) =>
+      `指纹库暂无 "${claimed}" 的基线，且 ${formatLowNeighborReason("zh-CN", gate)}。`,
+    unknownStealthMissing: (claimed, top, topScore, lowNeighbors, gate) =>
+      `"${claimed}" 已收录在标准指纹库中，但暂无隐蔽（Stealth CSS/JSON）基线。请改用快速/标准/深度模式，或先录入隐蔽基线。${lowNeighbors ? `${formatLowNeighborReason("zh-CN", gate)}。` : top ? `当前最接近的已收录隐蔽模型：${top}（${topScore}/100）。` : ""}`,
     insufficientData: (validCells) =>
       `仅收集到 ${validCells} 个有效探针单元；至少需要 2 个有效单元。`,
   },
@@ -282,6 +342,16 @@ const ZH_CN: I18nDictionary = {
     hidden_token_overhead: {
       title: "输出 Token 偏高",
       detail: (count, pct) => `共 ${count} 条响应（${pct}）在无可见思考标签的情况下输出超过 35 个 Token。`,
+    },
+    injected_system_prompt: {
+      title: "疑似前置注入隐藏系统提示词",
+      detail: (count, pct, medTokens, medCached) =>
+        `共 ${count} 次请求（${pct}）消耗约 ${medTokens} input tokens${medCached != null ? `（缓存约 ${medCached}）` : ""}，远超 HuePrint 原始探针（~60–150 tokens）—— 常见于 Codex/IDE OAuth 逆向号池强行拼接固定系统指令，可能扭曲标准色彩先验，建议结合隐蔽模式（Stealth）研判。`,
+    },
+    mixed_upstream_telemetry: {
+      title: "遥测实锤多渠道混流",
+      detail: (reasons) =>
+        `同一次探测内底层遥测特征分裂为多种上游渠道（${reasons.join("；")}），说明该网关存在多号池混流或粘性路由切换。`,
     },
     response_caching_suspect: {
       title: "疑似响应缓存 / 固定返回",
@@ -382,6 +452,88 @@ export function getQuantTwinNotice(
         { text: "GPT-6 Astra", strong: true },
         { text: " appear to be different quantizations of the same checkpoint, so they sometimes cannot be told apart." },
       ];
+}
+
+/**
+ * Default legacy score cutoff when evaluating Top-N neighbors without ABG-Core context.
+ */
+export const LOW_NEIGHBOR_SCORE_CUTOFF = 82;
+
+export const ABG_CORE_MODE_CUTOFFS: Record<AttributionMode, number> = {
+  quick: 74,
+  stealth: 78,
+  standard: 81,
+  deep: 84,
+};
+export const ABG_CORE_SMALL_N_MAX_REF_REPS = 3;
+export const ABG_CORE_SMALL_N_MIN_SCORE = 72;
+export const ABG_CORE_SMALL_N_MIN_SCORE_U = 80;
+export const ABG_CORE_SMALL_N_MIN_GAP12 = 4;
+export const ABG_CORE_MAX_EXCESS_DISPERSION = 0.08;
+
+export const LOW_NEIGHBOR_COPY_ZH = "指纹库无相近模型/该网关采用混合路由";
+export const LOW_NEIGHBOR_COPY_EN = "No close model in library / gateway uses mixed routing";
+
+function formatLowNeighborReason(locale: Locale, gate?: AttributionGateResult): string {
+  if (gate && !gate.passed && gate.reason === "excess_dispersion" && gate.excessDispersion !== null) {
+    return locale === "zh-CN"
+      ? `样本内超散度偏高（Δ=${gate.excessDispersion.toFixed(3)} > ${ABG_CORE_MAX_EXCESS_DISPERSION.toFixed(3)}）：${LOW_NEIGHBOR_COPY_ZH}`
+      : `within-cell excess dispersion is elevated (Δ=${gate.excessDispersion.toFixed(3)} > ${ABG_CORE_MAX_EXCESS_DISPERSION.toFixed(3)}): ${LOW_NEIGHBOR_COPY_EN}`;
+  }
+  const cutoff = gate?.modeCutoff ?? LOW_NEIGHBOR_SCORE_CUTOFF;
+  return locale === "zh-CN"
+    ? `Top-10 最近邻得分均低于 ${cutoff}：${LOW_NEIGHBOR_COPY_ZH}`
+    : `all Top-10 nearest neighbors scored below ${cutoff}: ${LOW_NEIGHBOR_COPY_EN}`;
+}
+
+/**
+ * Returns `true` when every candidate within Top-N (default 10) scored strictly below `cutoff` (default 82).
+ */
+export function isTopNeighborsBelowCutoff(
+  candidates: readonly { matchScore: number }[],
+  topN = 10,
+  cutoff = LOW_NEIGHBOR_SCORE_CUTOFF
+): boolean {
+  const slice = candidates.slice(0, topN);
+  if (slice.length === 0) return true;
+  return slice.every((c) => c.matchScore < cutoff);
+}
+
+/**
+ * Returns the leaderboard caveat when 1:1 verification did not pass (`verdict !== "match"`)
+ * and the ABG-Core gate (or Top-N < cutoff fallback) rejected attribution; otherwise `null`.
+ */
+export function getLowNeighborNotice(
+  candidates: readonly { matchScore: number }[],
+  locale: Locale = "en-US",
+  options: {
+    verdict?: VerdictLevel;
+    topN?: number;
+    cutoff?: number;
+    attributionGate?: AttributionGateResult;
+  } = {}
+): string | null {
+  if (candidates.length === 0) return null;
+  if (options.verdict === "match") return null;
+  const topN = options.topN ?? 10;
+  const shownN = Math.min(topN, candidates.length);
+  const gate = options.attributionGate;
+  if (gate) {
+    if (gate.passed) return null;
+    if (gate.reason === "excess_dispersion" && gate.excessDispersion !== null) {
+      return locale === "zh-CN"
+        ? `样本内超散度偏高（Δ=${gate.excessDispersion.toFixed(3)} > ${ABG_CORE_MAX_EXCESS_DISPERSION.toFixed(3)}）：${LOW_NEIGHBOR_COPY_ZH}。`
+        : `Elevated within-cell dispersion (Δ=${gate.excessDispersion.toFixed(3)} > ${ABG_CORE_MAX_EXCESS_DISPERSION.toFixed(3)}): ${LOW_NEIGHBOR_COPY_EN}.`;
+    }
+    return locale === "zh-CN"
+      ? `Top-${shownN} 最近邻均低于 ${gate.modeCutoff} 分：${LOW_NEIGHBOR_COPY_ZH}。`
+      : `All Top-${shownN} nearest neighbors < ${gate.modeCutoff}: ${LOW_NEIGHBOR_COPY_EN}.`;
+  }
+  const cutoff = options.cutoff ?? LOW_NEIGHBOR_SCORE_CUTOFF;
+  if (!isTopNeighborsBelowCutoff(candidates, topN, cutoff)) return null;
+  return locale === "zh-CN"
+    ? `Top-${shownN} 最近邻均低于 ${cutoff} 分：${LOW_NEIGHBOR_COPY_ZH}。`
+    : `All Top-${shownN} nearest neighbors < ${cutoff}: ${LOW_NEIGHBOR_COPY_EN}.`;
 }
 
 export const SELECTABLE_PROTOCOLS: readonly ApiProtocol[] = [

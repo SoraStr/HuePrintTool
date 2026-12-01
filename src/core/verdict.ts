@@ -1,8 +1,17 @@
-import { getDictionary } from "./i18n.js";
+import {
+  ABG_CORE_MAX_EXCESS_DISPERSION,
+  ABG_CORE_MODE_CUTOFFS,
+  ABG_CORE_SMALL_N_MAX_REF_REPS,
+  ABG_CORE_SMALL_N_MIN_GAP12,
+  ABG_CORE_SMALL_N_MIN_SCORE,
+  ABG_CORE_SMALL_N_MIN_SCORE_U,
+  getDictionary,
+} from "./i18n.js";
 import { loadReferenceLibrary, loadThresholds, resolveReferenceModel } from "./library.js";
 import type { ModelBinding } from "./modelBinding.js";
 import {
   computeAggregateDistance,
+  computeExcessDispersion,
   detectQueryAnomalies,
   energyPermutationTest,
   groupSamplesByCell,
@@ -12,6 +21,9 @@ import {
   summarizeReferenceCell,
 } from "./metrics.js";
 import type {
+  AttributionGateReason,
+  AttributionGateResult,
+  AttributionMode,
   CandidateMatch,
   CellSummary,
   CompareReport,
@@ -35,6 +47,108 @@ export function distanceToMatchScore(energyReg: number, tauMid: number): number 
   }
   const excess = energyReg - safeTau;
   return Math.max(0, Math.min(67, Math.round(67 * Math.exp(-5.5 * excess))));
+}
+
+/**
+ * Runtime-observable probe regime classification used by the ABG-Core attribution gate.
+ */
+export function classifyAttributionMode(
+  queryCells: Record<string, CellSummary>
+): AttributionMode {
+  const keys = Object.keys(queryCells);
+  const nCells = keys.length;
+  const medReps = median(Object.values(queryCells).map((c) => c.n_valid)) ?? 0;
+  const isImplicit = nCells > 0 && keys.every((k) => k.startsWith("imp_"));
+  if (isImplicit) return "stealth";
+  if (nCells <= 12) return "quick";
+  if (nCells >= 30 || medReps >= 5) return "deep";
+  return "standard";
+}
+
+function evaluateAttributionGate(params: {
+  topCandidate: CandidateMatch | null;
+  secondCandidate: CandidateMatch | null;
+  queryCells: Record<string, CellSummary>;
+  top1RefCells: Record<string, CellSummary> | undefined;
+  thresholds: ThresholdsData;
+  protocol: string;
+}): AttributionGateResult {
+  const mode = classifyAttributionMode(params.queryCells);
+  const modeCutoff = ABG_CORE_MODE_CUTOFFS[mode];
+  const { topCandidate, secondCandidate, queryCells, top1RefCells, thresholds, protocol } = params;
+
+  if (!topCandidate) {
+    return {
+      policy: "abg-core",
+      mode,
+      modeCutoff,
+      passed: false,
+      reason: "below_cutoff",
+      refMedianN: null,
+      top1ScoreU: null,
+      gap12: null,
+      excessDispersion: null,
+    };
+  }
+
+  const sharedNs: number[] = [];
+  if (top1RefCells) {
+    for (const ck of Object.keys(queryCells)) {
+      const rCell = top1RefCells[ck];
+      if (rCell) sharedNs.push(rCell.n_valid);
+    }
+  }
+  const refMedianN = median(sharedNs);
+
+  const protCutoffs = (thresholds.cutoffs as Record<string, Record<string, { tau_mid?: number }>>)[
+    protocol
+  ];
+  const tauU = protCutoffs?.u_reg_clipped?.tau_mid;
+  const top1ScoreU =
+    topCandidate.metrics.u_reg_clipped !== null && tauU !== undefined && tauU > 0
+      ? distanceToMatchScore(topCandidate.metrics.u_reg_clipped, tauU)
+      : null;
+
+  const gap12 = secondCandidate
+    ? topCandidate.matchScore - secondCandidate.matchScore
+    : topCandidate.matchScore;
+
+  const excessDispersion = top1RefCells
+    ? computeExcessDispersion(top1RefCells, queryCells)
+    : null;
+
+  const passModeCutoff = topCandidate.matchScore >= modeCutoff;
+  const passSmallNRescue =
+    refMedianN !== null &&
+    refMedianN <= ABG_CORE_SMALL_N_MAX_REF_REPS &&
+    topCandidate.matchScore >= ABG_CORE_SMALL_N_MIN_SCORE &&
+    top1ScoreU !== null &&
+    top1ScoreU >= ABG_CORE_SMALL_N_MIN_SCORE_U &&
+    gap12 >= ABG_CORE_SMALL_N_MIN_GAP12;
+  const dispersionRejected =
+    excessDispersion !== null && excessDispersion > ABG_CORE_MAX_EXCESS_DISPERSION;
+
+  const candidateCleared = passModeCutoff || passSmallNRescue;
+  const passed = candidateCleared && !dispersionRejected;
+  const reason: AttributionGateReason = !candidateCleared
+    ? "below_cutoff"
+    : dispersionRejected
+      ? "excess_dispersion"
+      : passModeCutoff
+        ? "mode_cutoff"
+        : "small_n_rescue";
+
+  return {
+    policy: "abg-core",
+    mode,
+    modeCutoff,
+    passed,
+    reason,
+    refMedianN,
+    top1ScoreU,
+    gap12,
+    excessDispersion,
+  };
 }
 
 function summarizeModelCells(
@@ -375,10 +489,20 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     );
   });
 
-  const topK = options.topK ?? 5;
+  const topK = options.topK ?? 10;
   const topCandidates = candidates.slice(0, topK);
   const topCandidate = candidates[0] ?? null;
   const secondCandidate = candidates[1] ?? null;
+  const top1RefCells = topCandidate ? modelCellsCache.get(topCandidate.modelId) : undefined;
+  const attributionGate = evaluateAttributionGate({
+    topCandidate,
+    secondCandidate,
+    queryCells,
+    top1RefCells,
+    thresholds,
+    protocol: thresh.protocol,
+  });
+  const lowNeighbors = !attributionGate.passed;
   const claimedCandidate = claimedRef
     ? candidates.find((c) => c.modelId === claimedRef.id) ?? null
     : null;
@@ -442,9 +566,17 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       summary = dict.verdictSummaries.unknownStealthMissing(
         claimedRef.id,
         topCandidate?.modelId ?? null,
-        topCandidate?.matchScore ?? null
+        topCandidate?.matchScore ?? null,
+        lowNeighbors,
+        attributionGate
       );
-    } else if (unlistedGptVariant && topCandidate && effTop && effTop.dist <= effTop.tau * 1.35) {
+    } else if (
+      !lowNeighbors &&
+      unlistedGptVariant &&
+      topCandidate &&
+      effTop &&
+      effTop.dist <= effTop.tau * 1.35
+    ) {
       syncEffectiveThreshold(effTop);
       verdict = "suspicious";
       sameModelVariant = true;
@@ -464,6 +596,14 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         topCandidate.metrics.energy_reg,
         recommendStage2,
         true
+      );
+    } else if (lowNeighbors) {
+      verdict = "unknown";
+      matchScore = topCandidate ? topCandidate.matchScore : 0;
+      headline = dict.verdictHeadlines.unknownModelLowNeighbors(options.claimedModel);
+      summary = dict.verdictSummaries.unknownModelLowNeighbors(
+        options.claimedModel,
+        attributionGate
       );
     } else {
       verdict = "unknown";
@@ -522,7 +662,19 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     } else if (dClaimed <= suspiciousCeiling || (dClaimed <= tau && hasBetterOther)) {
       verdict = "suspicious";
       recommendStage2 = thresh.stageUsed === "stage1";
-      if (topIsGptProVariant && topCandidate) {
+      if (lowNeighbors) {
+        sameModelVariant = false;
+        sameFamilyDowngrade = false;
+        attributionConfirmed = false;
+        headline = dict.verdictHeadlines.suspiciousLowNeighbors(claimedRef.id);
+        summary = dict.verdictSummaries.suspiciousLowNeighbors(
+          claimedRef.id,
+          dClaimed,
+          tau,
+          recommendStage2,
+          attributionGate
+        );
+      } else if (topIsGptProVariant && topCandidate) {
         sameModelVariant = true;
         sameFamilyDowngrade = false;
         attributionConfirmed =
@@ -557,15 +709,30 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       verdict = "mismatch";
       const otherTop = topCandidate !== null && topCandidate.modelId !== claimedCandidate.modelId;
       const confirmedSwap =
+        !lowNeighbors &&
         otherTop &&
-        (thresh.stageUsed === "stage1"
-          ? topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.05 &&
-            topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.15 &&
-            (attrSecond - attrTop >= 0.06 || topCandidate.metrics.energy_reg <= thresh.tauEnergy * 0.75)
-          : topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.15 &&
-            topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.25);
+        (attributionGate.reason === "small_n_rescue" ||
+          (thresh.stageUsed === "stage1"
+            ? topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.05 &&
+              topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.15 &&
+              (attrSecond - attrTop >= 0.06 || topCandidate.metrics.energy_reg <= thresh.tauEnergy * 0.75)
+            : topCandidate.metrics.energy_reg <= thresh.tauEnergy * 1.15 &&
+              topCandidate.metrics.hybrid <= thresh.tauHybrid * 1.25));
 
-      if (confirmedSwap && topCandidate) {
+      if (lowNeighbors) {
+        attributionConfirmed = false;
+        sameFamilyDowngrade = false;
+        sameModelVariant = false;
+        recommendStage2 = thresh.stageUsed === "stage1";
+        headline = dict.verdictHeadlines.mismatchLowNeighbors(claimedRef.id);
+        summary = dict.verdictSummaries.mismatchLowNeighbors(
+          claimedRef.id,
+          dClaimed,
+          tau,
+          recommendStage2,
+          attributionGate
+        );
+      } else if (confirmedSwap && topCandidate) {
         if (topIsGptProVariant) {
           verdict = "suspicious";
           sameModelVariant = true;
@@ -656,6 +823,7 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     recommendStage2,
     attributionMetric: "energy_hybrid",
     attributionConfirmed,
+    attributionGate,
     stageUsed: thresh.stageUsed,
     thresholdUsed: {
       protocol: thresh.protocol,

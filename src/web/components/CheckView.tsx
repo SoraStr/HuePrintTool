@@ -1382,8 +1382,13 @@ export const CheckView: React.FC<CheckViewProps> = ({
             <div className="two">
               <MatchRanking
                 candidates={result.report.topCandidates}
+                verdict={result.report.verdict}
                 claimedModelId={claimedResolvedId || result.report.claimedModelInput}
-                attributionTentative={result.report.attributionConfirmed === false}
+                attributionTentative={
+                  result.report.verdict !== "match" &&
+                  result.report.attributionConfirmed === false
+                }
+                attributionGate={result.report.attributionGate}
                 libraryCount={libraryModels.length}
                 onInspectModel={onInspectModel}
                 locale={locale}

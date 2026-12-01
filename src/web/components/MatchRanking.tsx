@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { getQuantTwinNotice, isQuantTwinModel } from "../../core/i18n.js";
-import type { CandidateMatch, Locale } from "../../core/types.js";
+import {
+  getLowNeighborNotice,
+  getQuantTwinNotice,
+  isQuantTwinModel,
+} from "../../core/i18n.js";
+import type { AttributionGateResult, CandidateMatch, Locale, VerdictLevel } from "../../core/types.js";
 import type { WebStrings } from "../i18n/webI18n.js";
 
 interface MatchRankingProps {
   candidates: readonly CandidateMatch[];
+  verdict?: VerdictLevel;
   claimedModelId?: string | null;
   attributionTentative?: boolean;
+  attributionGate?: AttributionGateResult;
   libraryCount?: number;
   onInspectModel?: (modelId: string) => void;
   locale?: Locale;
@@ -15,8 +21,10 @@ interface MatchRankingProps {
 
 export const MatchRanking: React.FC<MatchRankingProps> = ({
   candidates,
+  verdict,
   claimedModelId,
   attributionTentative = false,
+  attributionGate,
   libraryCount,
   onInspectModel,
   locale = "zh-CN",
@@ -34,6 +42,11 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
 
   if (candidates.length === 0) return null;
   const countLabel = libraryCount && libraryCount > 0 ? String(libraryCount) : "200";
+  const lowNeighborNotice = getLowNeighborNotice(candidates, locale, {
+    verdict,
+    topN: 10,
+    attributionGate,
+  });
   // Top-10 contains GPT-6.1 Sol / GPT-6 Astra → caveat that the two may be indistinguishable
   const quantTwinNotice = getQuantTwinNotice(candidates, locale, 10);
 
@@ -142,6 +155,15 @@ export const MatchRanking: React.FC<MatchRankingProps> = ({
           );
         })}
       </div>
+
+      {lowNeighborNotice && (
+        <p className="rk-note" role="note">
+          <span className="rk-note-mark" aria-hidden="true">
+            ∅
+          </span>
+          <span>{lowNeighborNotice}</span>
+        </p>
+      )}
 
       {quantTwinNotice && (
         <p className="rk-note" role="note">

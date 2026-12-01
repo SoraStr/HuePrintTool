@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  classifyAttributionMode,
   compareEndpoints,
+  computeExcessDispersion,
+  groupSamplesByCell,
   isGptProVariantPair,
   loadDemoScenarios,
   loadReferenceLibrary,
@@ -10,6 +13,7 @@ import {
   resolveReferenceModel,
   rgbToHex,
   samplesToReferenceModel,
+  summarizeReferenceCell,
   verifyEndpoint,
 } from "../src/core/index.js";
 import type { ProbeSample } from "../src/core/types.js";
@@ -116,19 +120,25 @@ describe("HuePrint Reference Library & Verdict Engine", () => {
     expect(swapS1.anomalies.some((a) => a.code === "unrequested_reasoning_traces")).toBe(false);
     expect(swapS1.anomalies.some((a) => a.code === "hidden_token_overhead")).toBe(false);
 
-    // Swap Stage-1 + Stage-2: confirmed attribution locks onto deepseek/deepseek-v3.2
+    // Swap Stage-1 + Stage-2: Top-1 is deepseek/deepseek-v3.2 (70/100 < 74 quick cutoff), so attribution is gated with mixed-routing/unlisted copy
     const swapReport = await verifyEndpoint({
       claimedModel: byId.swap.claimedModel,
       samples: [...byId.swap.stage1Samples, ...byId.swap.stage2Samples],
-      locale: "en-US",
+      locale: "zh-CN",
       library,
       thresholds,
       permutations: 199,
     });
     expect(swapReport.verdict).toBe("mismatch");
-    expect(swapReport.attributionConfirmed).toBe(true);
     expect(swapReport.topCandidate?.modelId).toBe("deepseek/deepseek-v3.2");
-    expect(swapReport.headline).toContain("deepseek/deepseek-v3.2");
+    expect(swapReport.topCandidate!.matchScore).toBeLessThan(74);
+    expect(swapReport.attributionConfirmed).toBe(false);
+    expect(swapReport.attributionGate?.mode).toBe("quick");
+    expect(swapReport.attributionGate?.modeCutoff).toBe(74);
+    expect(swapReport.attributionGate?.passed).toBe(false);
+    expect(swapReport.attributionGate?.reason).toBe("below_cutoff");
+    expect(swapReport.headline).toContain("指纹库无相近模型/该网关采用混合路由");
+    expect(swapReport.headline).not.toContain("deepseek/deepseek-v3.2");
     expect(swapReport.sameFamilyDowngrade).toBe(false);
 
     // 3. Downgrade: claimed anthropic/claude-sonnet-5, real s3-claude-haiku-4.5 even reps
@@ -142,9 +152,13 @@ describe("HuePrint Reference Library & Verdict Engine", () => {
     });
     expect(downgradeReport.verdict).toBe("mismatch");
     expect(downgradeReport.attributionConfirmed).toBe(true);
+    expect(downgradeReport.attributionGate?.mode).toBe("quick");
+    expect(downgradeReport.attributionGate?.passed).toBe(true);
+    expect(downgradeReport.attributionGate?.reason).toBe("mode_cutoff");
     expect(downgradeReport.topCandidate?.modelId).toBe("anthropic/claude-haiku-4.5");
     expect(downgradeReport.sameFamilyDowngrade).toBe(true);
-    expect(downgradeReport.headline).toContain("anthropic/claude-haiku-4.5");
+    expect(downgradeReport.headline).toContain("疑似替换为同家族模型 anthropic/claude-haiku-4.5");
+    expect(downgradeReport.headline).not.toContain("降级");
 
     // 4. Drift: claimed openai/gpt-4.1, real S1_OR cross-gateway reps
     const driftReport = await verifyEndpoint({
@@ -868,5 +882,324 @@ describe("HuePrint Reference Library & Verdict Engine", () => {
         (a) => a.code === "hidden_token_overhead"
       )
     ).toBe(false);
+
+    // 5) Hidden system prompt injection & mixed upstream telemetry detection + clean guards
+    const mkTelemetrySample = (
+      idx: number,
+      inputTokens: number,
+      cachedTokens: number,
+      responseId: string,
+      reportedModel = "gpt-6-luna"
+    ): ProbeSample => ({
+      trial_key: `tel|hex_favorite|en|r${idx}`,
+      task_id: idx % 2 === 0 ? "hex_favorite" : "hex_ocean",
+      condition: idx % 2 === 0 ? "favorite" : "semantic_anchor",
+      format: "hex",
+      lang: "en",
+      temperature: 1.0,
+      rep: idx + 1,
+      protocol: "openai-responses",
+      reported_model: reportedModel,
+      response_id: responseId,
+      raw_text: "#008080",
+      usage: {
+        input_tokens: inputTokens,
+        output_tokens: 8,
+        reasoning_tokens: 0,
+        cached_tokens: cachedTokens,
+      },
+      parsed: parseColorResponse("#008080", "hex"),
+    });
+
+    const codexMixedSamples: ProbeSample[] = [
+      ...Array.from({ length: 8 }, (_, i) =>
+        mkTelemetrySample(
+          i,
+          4526 + i,
+          4308,
+          `resp_05630edce42f2e22016b0efa5df51887d1ab210d7d2bb93e3${i}` // 55 chars
+        )
+      ),
+      ...Array.from({ length: 2 }, (_, i) =>
+        mkTelemetrySample(
+          8 + i,
+          79,
+          0,
+          `resp_bc95b4c752bf49e6288bb30d95ebc53826085e5263dbcb1${i}` // 53 chars
+        )
+      ),
+    ];
+    const mixedAnoms = detectQueryAnomalies(codexMixedSamples, {
+      claimedModel: "openai/gpt-6-luna",
+      locale: "zh-CN",
+    });
+    const injAnom = mixedAnoms.find((a) => a.code === "injected_system_prompt");
+    const mixAnom = mixedAnoms.find((a) => a.code === "mixed_upstream_telemetry");
+    expect(injAnom).toBeDefined();
+    expect(injAnom?.severity).toBe("warning");
+    expect(injAnom?.detail).toContain("4530");
+    expect(mixAnom).toBeDefined();
+    expect(mixAnom?.detail).toContain("resp_0[55]");
+    expect(mixAnom?.detail).toContain("resp_[53]");
+
+    // Clean -pro (~1700), grok-4.7 (~1300), multi-agent, and normal length jitter (msg_ 26/27) must NOT false-trigger
+    const cleanProSamples = Array.from({ length: 8 }, (_, i) =>
+      mkTelemetrySample(
+        i,
+        1690 + (i % 4) * 15,
+        1536,
+        `msg_01abcde12345678901234${i % 2 === 0 ? "5" : "56"}`,
+        "openai/gpt-6-luna-pro"
+      )
+    );
+    const cleanProAnoms = detectQueryAnomalies(cleanProSamples, {
+      claimedModel: "openai/gpt-6-luna-pro",
+      locale: "en-US",
+    });
+    expect(cleanProAnoms.some((a) => a.code === "injected_system_prompt")).toBe(false);
+    expect(cleanProAnoms.some((a) => a.code === "mixed_upstream_telemetry")).toBe(false);
+
+    const cleanGrok47 = Array.from({ length: 8 }, (_, i) =>
+      mkTelemetrySample(i, 1295 + i, 1280, `gen-${"a".repeat(31)}`, "xai/grok-4.7")
+    );
+    expect(
+      detectQueryAnomalies(cleanGrok47, { claimedModel: "x-ai/grok-4.7" }).some(
+        (a) => a.code === "injected_system_prompt"
+      )
+    ).toBe(false);
+  });
+
+  it("applies ABG-Core mode cutoffs, small-n U-stat rescue, and excess-dispersion mixture veto", async () => {
+    const thresholds = await loadThresholds();
+
+    // 1. Runtime mode classification across all 4 regimes
+    const mkSampleCellList = (keys: string[], reps: number, pts: [number, number, number][]): ProbeSample[] => {
+      const out: ProbeSample[] = [];
+      for (const ck of keys) {
+        const [taskId, lang] = ck.split("|");
+        for (let r = 0; r < reps; r++) {
+          const rgb = pts[r % pts.length];
+          const hx = rgbToHex(rgb);
+          out.push({
+            trial_key: `m|${ck}|r${r + 1}`,
+            task_id: taskId,
+            condition: taskId.startsWith("imp_") ? "implicit_ui" : "favorite",
+            format: "hex",
+            lang,
+            temperature: 1.0,
+            rep: r + 1,
+            raw_text: hx,
+            parsed: parseColorResponse(hx, "hex"),
+          });
+        }
+      }
+      return out;
+    };
+
+    const baseTasks = [
+      "hex_favorite", "hex_warm", "hex_nature", "hex_ocean", "hex_calm",
+      "hex_night", "hex_energy", "hex_random", "rgb_favorite", "rgb_warm",
+      "rgb_nature", "rgb_ocean", "rgb_calm", "rgb_night", "rgb_random",
+    ];
+    const keys10 = baseTasks.slice(0, 10).map((t) => `${t}|en`);
+    const keys20 = baseTasks.slice(0, 10).flatMap((t) => [`${t}|en`, `${t}|zh`]);
+    const keys30 = baseTasks.flatMap((t) => [`${t}|en`, `${t}|zh`]);
+    const stealthKeys = ["imp_brand_primary|en", "imp_hero_sunset|en", "imp_ocean_surface|en"];
+    const samplePt: [number, number, number][] = [[128, 128, 128]];
+
+    expect(classifyAttributionMode(groupSamplesByCell(mkSampleCellList(stealthKeys, 3, samplePt), 1.0))).toBe("stealth");
+    expect(classifyAttributionMode(groupSamplesByCell(mkSampleCellList(keys10, 6, samplePt), 1.0))).toBe("quick");
+    expect(classifyAttributionMode(groupSamplesByCell(mkSampleCellList(keys20, 3, samplePt), 1.0))).toBe("standard");
+    expect(classifyAttributionMode(groupSamplesByCell(mkSampleCellList(keys30, 3, samplePt), 1.0))).toBe("deep");
+    expect(classifyAttributionMode(groupSamplesByCell(mkSampleCellList(keys20, 5, samplePt), 1.0))).toBe("deep");
+
+    const buildRefCells = (keys: string[], pts: [number, number, number][]) => {
+      const cells: Record<
+        string,
+        { rgb: [number, number, number][]; syntaxCounts: Record<string, number>; nTotal: number; nValid: number }
+      > = {};
+      for (const ck of keys) {
+        cells[ck] = {
+          rgb: pts,
+          syntaxCounts: { "hash_upper": pts.length },
+          nTotal: pts.length,
+          nValid: pts.length,
+        };
+      }
+      return cells;
+    };
+
+    // 2. Excess-dispersion mixture veto: bimodal query near a tight single-mode reference clears >=81 cutoff but is rejected
+    const tightCenter: [number, number, number][] = [
+      [128, 128, 128],
+      [128, 128, 128],
+      [129, 128, 128],
+      [127, 128, 128],
+      [128, 129, 128],
+      [128, 127, 128],
+    ];
+    const bimodalQueryPts: [number, number, number][] = [
+      [128, 128, 128],
+      [128, 128, 128],
+      [122, 128, 128],
+      [134, 128, 128],
+    ];
+    const farClaimPts: [number, number, number][] = Array.from({ length: 6 }, () => [245, 20, 20] as [number, number, number]);
+
+    const mixQuerySamples = mkSampleCellList(keys20, 4, bimodalQueryPts); // 20 cells * 4 reps -> standard mode (cutoff 81)
+    const mixQueryCells = groupSamplesByCell(mixQuerySamples, 1.0);
+    const tightRefSummaries = Object.fromEntries(
+      Object.entries(buildRefCells(keys20, tightCenter)).map(([k, v]) => [k, summarizeReferenceCell(v)])
+    );
+    const exDisp = computeExcessDispersion(tightRefSummaries, mixQueryCells);
+    expect(exDisp).not.toBeNull();
+    expect(exDisp!).toBeGreaterThan(0.08);
+
+    const mixLib = {
+      version: "abg-mix-test",
+      protocol: "hueprint-v3",
+      generatedAt: "2026-12-01T00:00:00Z",
+      modelCount: 2,
+      models: [
+        {
+          id: "claimed/base",
+          displayName: "Claimed Base",
+          aliases: ["claimed/base"],
+          vendor: "claimed",
+          family: "claimed-fam",
+          sublineage: "claimed",
+          isSingleton: false,
+          sources: ["test"],
+          signatureSwatches: ["#F51414"],
+          cellCount: keys20.length,
+          cells: buildRefCells(keys20, farClaimPts),
+        },
+        {
+          id: "vendor/tight-anchor",
+          displayName: "Tight Anchor",
+          aliases: [],
+          vendor: "vendor",
+          family: "vendor-fam",
+          sublineage: "vendor",
+          isSingleton: false,
+          sources: ["test"],
+          signatureSwatches: ["#808080"],
+          cellCount: keys20.length,
+          cells: buildRefCells(keys20, tightCenter),
+        },
+      ],
+    };
+
+    const mixReport = await verifyEndpoint({
+      claimedModel: "claimed/base",
+      samples: mixQuerySamples,
+      library: mixLib,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(mixReport.verdict).toBe("mismatch");
+    expect(mixReport.topCandidate?.modelId).toBe("vendor/tight-anchor");
+    expect(mixReport.topCandidate!.matchScore).toBeGreaterThanOrEqual(81);
+    expect(mixReport.attributionGate?.mode).toBe("standard");
+    expect(mixReport.attributionGate?.passed).toBe(false);
+    expect(mixReport.attributionGate?.reason).toBe("excess_dispersion");
+    expect(mixReport.attributionGate?.excessDispersion).toBeGreaterThan(0.08);
+    expect(mixReport.attributionConfirmed).toBe(false);
+    expect(mixReport.summary).toContain("样本内超散度偏高");
+
+    // 3. Small-n unbiased U-stat rescue: n_ref=2 reference with spread points causes V-stat matchScore < 84 (deep cutoff)
+    // while unbiased u_reg_clipped score >= 80, gap12 >= 4, and excessDispersion <= 0.08 rescue attribution
+    const sparseRef2: [number, number, number][] = [
+      [115, 128, 128],
+      [141, 128, 128],
+    ];
+    const sparseQuery6: [number, number, number][] = [
+      [117, 128, 128],
+      [121, 128, 128],
+      [125, 128, 128],
+      [131, 128, 128],
+      [135, 128, 128],
+      [139, 128, 128],
+    ];
+    const competitorRef: [number, number, number][] = Array.from({ length: 6 }, () => [128, 155, 128] as [number, number, number]);
+
+    const sparseSamples = mkSampleCellList(keys20, 6, sparseQuery6); // 20 cells * 6 reps -> deep mode (cutoff 84)
+    const makeSparseLib = (refPts: [number, number, number][]) => ({
+      version: "abg-sparse-test",
+      protocol: "hueprint-v3",
+      generatedAt: "2026-12-01T00:00:00Z",
+      modelCount: 3,
+      models: [
+        mixLib.models[0],
+        {
+          id: "vendor/sparse-match",
+          displayName: "Sparse Match",
+          aliases: [],
+          vendor: "vendor",
+          family: "vendor-fam",
+          sublineage: "vendor",
+          isSingleton: false,
+          sources: ["test"],
+          signatureSwatches: ["#808080"],
+          cellCount: keys20.length,
+          cells: buildRefCells(keys20, refPts),
+        },
+        {
+          id: "vendor/competitor",
+          displayName: "Competitor",
+          aliases: [],
+          vendor: "other",
+          family: "other-fam",
+          sublineage: "other",
+          isSingleton: true,
+          sources: ["test"],
+          signatureSwatches: ["#809B80"],
+          cellCount: keys20.length,
+          cells: buildRefCells(keys20, competitorRef),
+        },
+      ],
+    });
+
+    const rescuedReport = await verifyEndpoint({
+      claimedModel: "claimed/base",
+      samples: sparseSamples,
+      library: makeSparseLib(sparseRef2),
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(rescuedReport.verdict).toBe("mismatch");
+    expect(rescuedReport.topCandidate?.modelId).toBe("vendor/sparse-match");
+    expect(rescuedReport.topCandidate!.matchScore).toBeGreaterThanOrEqual(72);
+    expect(rescuedReport.topCandidate!.matchScore).toBeLessThan(84);
+    expect(rescuedReport.attributionGate?.mode).toBe("deep");
+    expect(rescuedReport.attributionGate?.refMedianN).toBe(2);
+    expect(rescuedReport.attributionGate?.top1ScoreU).toBeGreaterThanOrEqual(80);
+    expect(rescuedReport.attributionGate?.gap12).toBeGreaterThanOrEqual(4);
+    expect(rescuedReport.attributionGate?.passed).toBe(true);
+    expect(rescuedReport.attributionGate?.reason).toBe("small_n_rescue");
+    expect(rescuedReport.attributionConfirmed).toBe(true);
+    expect(rescuedReport.headline).toContain("vendor/sparse-match");
+
+    // When n_ref = 4 (> 3), small-n rescue MUST NOT fire even for identical points
+    const sparseRef4: [number, number, number][] = [
+      [115, 128, 128],
+      [141, 128, 128],
+      [115, 128, 128],
+      [141, 128, 128],
+    ];
+    const notRescuedReport = await verifyEndpoint({
+      claimedModel: "claimed/base",
+      samples: sparseSamples,
+      library: makeSparseLib(sparseRef4),
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(notRescuedReport.attributionGate?.refMedianN).toBe(4);
+    expect(notRescuedReport.attributionGate?.passed).toBe(false);
+    expect(notRescuedReport.attributionGate?.reason).toBe("below_cutoff");
+    expect(notRescuedReport.attributionConfirmed).toBe(false);
   });
 });
