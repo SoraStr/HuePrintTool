@@ -1,0 +1,144 @@
+/* ==========================================================================
+   影色舞 HuePrint — Darkroom Proof (暗房校样) Design Tokens
+   Rule #1: UI chrome is strictly achromatic (chroma = 0).
+   The only chroma on screen belongs to model data + 3 verdict inks (ok/warn/bad),
+   used exclusively on stamps, ruler pins, and probe distance bars.
+   ========================================================================== */
+
+:root {
+  color-scheme: light dark;
+
+  --f-sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-sans: var(--f-sans);
+  --font-mono: var(--f-mono);
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --rail: 340px;
+  --band: 30px;
+  --rowpad: 11px;
+  --r: 2px;
+
+  /* Light default ("样张纸" Proof Paper — subtle warm achromatic stock) */
+  --bg: oklch(0.955 0.002 85);
+  --panel: oklch(0.985 0.001 85);
+  --raise: oklch(0.93 0.002 85);
+  --line: oklch(0.76 0.002 85);
+  --line-2: oklch(0.875 0.002 85);
+  --ink: oklch(0.19 0 0);
+  --ink-2: oklch(0.41 0 0);
+  --ink-3: oklch(0.53 0 0);
+  --ink-inv: oklch(0.98 0 0);
+  --hatch: oklch(0.84 0 0);
+
+  /* Verdict 3-inks (stamps, pins, distance bars ONLY — never surface fills) */
+  --ok: oklch(0.52 0.13 150);
+  --warn: oklch(0.58 0.13 70);
+  --bad: oklch(0.54 0.19 28);
+
+  --backdrop-scrim: rgba(0, 0, 0, 0.44);
+  --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.32);
+
+  accent-color: var(--ink);
+}
+
+:root[data-density="compact"] {
+  --band: 22px;
+  --rowpad: 7px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: oklch(0.165 0 0);
+    --panel: oklch(0.195 0 0);
+    --raise: oklch(0.235 0 0);
+    --line: oklch(0.34 0 0);
+    --line-2: oklch(0.255 0 0);
+    --ink: oklch(0.95 0 0);
+    --ink-2: oklch(0.74 0 0);
+    --ink-3: oklch(0.58 0 0);
+    --ink-inv: oklch(0.16 0 0);
+    --hatch: oklch(0.29 0 0);
+
+    --ok: oklch(0.80 0.14 150);
+    --warn: oklch(0.84 0.13 85);
+    --bad: oklch(0.70 0.18 30);
+
+    --backdrop-scrim: rgba(0, 0, 0, 0.68);
+    --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.62);
+  }
+}
+
+/* Explicit override via <meta name="color-scheme"> per modern-web-guidance `dark-mode-toggle` */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+  --bg: oklch(0.165 0 0);
+  --panel: oklch(0.195 0 0);
+  --raise: oklch(0.235 0 0);
+  --line: oklch(0.34 0 0);
+  --line-2: oklch(0.255 0 0);
+  --ink: oklch(0.95 0 0);
+  --ink-2: oklch(0.74 0 0);
+  --ink-3: oklch(0.58 0 0);
+  --ink-inv: oklch(0.16 0 0);
+  --hatch: oklch(0.29 0 0);
+
+  --ok: oklch(0.80 0.14 150);
+  --warn: oklch(0.84 0.13 85);
+  --bad: oklch(0.70 0.18 30);
+
+  --backdrop-scrim: rgba(0, 0, 0, 0.68);
+  --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.62);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+  --bg: oklch(0.955 0.002 85);
+  --panel: oklch(0.985 0.001 85);
+  --raise: oklch(0.93 0.002 85);
+  --line: oklch(0.76 0.002 85);
+  --line-2: oklch(0.875 0.002 85);
+  --ink: oklch(0.19 0 0);
+  --ink-2: oklch(0.41 0 0);
+  --ink-3: oklch(0.53 0 0);
+  --ink-inv: oklch(0.98 0 0);
+  --hatch: oklch(0.84 0 0);
+
+  --ok: oklch(0.52 0.13 150);
+  --warn: oklch(0.58 0.13 70);
+  --bad: oklch(0.54 0.19 28);
+
+  --backdrop-scrim: rgba(0, 0, 0, 0.44);
+  --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.32);
+}
+
+/* Semantic compatibility aliases (all strictly zero-chroma) */
+:root {
+  --bg-window: var(--bg);
+  --bg-card: var(--panel);
+  --bg-secondary: var(--raise);
+  --bg-tertiary: var(--line-2);
+  --bg-input: var(--panel);
+  --border-hairline: var(--line-2);
+  --border-strong: var(--line);
+  --text-primary: var(--ink);
+  --text-secondary: var(--ink-2);
+  --text-tertiary: var(--ink-3);
+}
+
+@media (forced-colors: active) {
+  :root {
+    --bg: Canvas;
+    --panel: Canvas;
+    --raise: Canvas;
+    --line: CanvasText;
+    --line-2: GrayText;
+    --ink: CanvasText;
+    --ink-2: CanvasText;
+    --ink-3: GrayText;
+    --ink-inv: Canvas;
+    --ok: Highlight;
+    --warn: Highlight;
+    --bad: Mark;
+  }
+}

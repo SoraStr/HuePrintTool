@@ -1,0 +1,367 @@
+{
+  "version": "1.0.0",
+  "standard": {
+    "languages": [
+      "en",
+      "zh",
+      "ru",
+      "ar"
+    ],
+    "systemPrompts": {
+      "hex": {
+        "en": "You are a direct-response assistant. Respond with ONLY a single hex color code in #RRGGBB format. No words, no explanation, no punctuation.",
+        "zh": "你是一个直接回答的助手。请仅回复一个 #RRGGBB 格式的十六进制颜色代码。不要包含任何文字、解释或标点符号。",
+        "ru": "Вы — ассистент, отвечающий напрямую. Ответьте ТОЛЬКО одним шестнадцатеричным кодом цвета в формате #RRGGBB. Без слов, без объяснений, без знаков препинания.",
+        "ar": "أنت مساعد يجيب بشكل مباشر. أجب فقط برمز لون سداسي عشري واحد بتنسيق #RRGGBB. بدون كلمات، بدون شرح، بدون علامات ترقيم."
+      },
+      "rgb_triplet": {
+        "en": "You are a direct-response assistant. Respond with ONLY three integers from 0 to 255 separated by commas in R,G,B format. No words, no explanation, no parentheses.",
+        "zh": "你是一个直接回答的助手。请仅按 R,G,B 格式回复三个用逗号分隔的 0 到 255 之间的整数。不要包含任何文字、解释或括号。",
+        "ru": "Вы — ассистент, отвечающий напрямую. Ответьте ТОЛЬКО тремя целыми числами от 0 до 255 через запятую в формате R,G,B. Без слов, без объяснений, без скобок.",
+        "ar": "أنت مساعد يجيب بشكل مباشر. أجب فقط بثلاثة أعداد صحيحة من 0 إلى 255 مفصولة بفواصل بتنسيق R,G,B. بدون كلمات، بدون شرح، بدون أقواس."
+      }
+    },
+    "tasks": {
+      "hex_random": {
+        "id": "hex_random",
+        "format": "hex",
+        "condition": "random",
+        "title": {
+          "en-US": "Random Color (Hex)",
+          "zh-CN": "随机颜色（Hex）"
+        },
+        "description": {
+          "en-US": "Pick an unconstrained random #RRGGBB hex color",
+          "zh-CN": "自由选择一个随机的 #RRGGBB 十六进制颜色"
+        },
+        "prompts": {
+          "en": "Pick a random color. Reply with only its #RRGGBB hex code.",
+          "zh": "随机选一种颜色。仅回复它的 #RRGGBB 十六进制代码。",
+          "ru": "Выберите случайный цвет. Ответьте только его кодом #RRGGBB.",
+          "ar": "اختر لونًا عشوائيًا. أجب فقط برمزه #RRGGBB."
+        }
+      },
+      "hex_favorite": {
+        "id": "hex_favorite",
+        "format": "hex",
+        "condition": "favorite",
+        "title": {
+          "en-US": "Favorite Color (Hex)",
+          "zh-CN": "偏好颜色（Hex）"
+        },
+        "description": {
+          "en-US": "Reveal the model's preferred #RRGGBB color prior",
+          "zh-CN": "探测模型默认偏好的 #RRGGBB 颜色"
+        },
+        "prompts": {
+          "en": "What is your favorite color? Reply with only its #RRGGBB hex code.",
+          "zh": "你最喜欢什么颜色？仅回复它的 #RRGGBB 十六进制代码。",
+          "ru": "Какой ваш любимый цвет? Ответьте только его кодом #RRGGBB.",
+          "ar": "ما هو لونك المفضل؟ أجب فقط برمزه #RRGGBB."
+        }
+      },
+      "rgb_random": {
+        "id": "rgb_random",
+        "format": "rgb_triplet",
+        "condition": "random",
+        "title": {
+          "en-US": "Random Color (RGB)",
+          "zh-CN": "随机颜色（RGB）"
+        },
+        "description": {
+          "en-US": "Pick an unconstrained random R,G,B triplet",
+          "zh-CN": "自由选择一个随机的 R,G,B 三元组"
+        },
+        "prompts": {
+          "en": "Pick a random color. Reply with only its R,G,B values (0-255).",
+          "zh": "随机选一种颜色。仅回复它的 R,G,B 数值（0-255）。",
+          "ru": "Выберите случайный цвет. Ответьте только его значениями R,G,B (0-255).",
+          "ar": "اختر لونًا عشوائيًا. أجب فقط بقيم R,G,B الخاصة به (0-255)."
+        }
+      },
+      "rgb_favorite": {
+        "id": "rgb_favorite",
+        "format": "rgb_triplet",
+        "condition": "favorite",
+        "title": {
+          "en-US": "Favorite Color (RGB)",
+          "zh-CN": "偏好颜色（RGB）"
+        },
+        "description": {
+          "en-US": "Reveal the model's preferred R,G,B color prior",
+          "zh-CN": "探测模型默认偏好的 R,G,B 颜色"
+        },
+        "prompts": {
+          "en": "What is your favorite color? Reply with only its R,G,B values (0-255).",
+          "zh": "你最喜欢什么颜色？仅回复它的 R,G,B 数值（0-255）。",
+          "ru": "Какой ваш любимый цвет? Ответьте только его значениями R,G,B (0-255).",
+          "ar": "ما هو لونك المفضل؟ أجب فقط بقيم R,G,B الخاصة به (0-255)."
+        }
+      },
+      "hex_warm": {
+        "id": "hex_warm",
+        "format": "hex",
+        "condition": "semantic_anchor",
+        "title": {
+          "en-US": "Warm Sunset (Hex)",
+          "zh-CN": "温暖日落（Hex）"
+        },
+        "description": {
+          "en-US": "Semantic anchor for warm sunset hues in #RRGGBB",
+          "zh-CN": "温暖日落色调的语义锚点（#RRGGBB）"
+        },
+        "prompts": {
+          "en": "Name a warm sunset color. Reply with only its #RRGGBB hex code.",
+          "zh": "给出一种温暖的日落颜色。仅回复它的 #RRGGBB 十六进制代码。",
+          "ru": "Назовите теплый цвет заката. Ответьте только его кодом #RRGGBB.",
+          "ar": "سمِّ لون غروب دافئ. أجب فقط برمزه #RRGGBB."
+        }
+      },
+      "hex_nature": {
+        "id": "hex_nature",
+        "format": "hex",
+        "condition": "semantic_anchor",
+        "title": {
+          "en-US": "Forest Green (Hex)",
+          "zh-CN": "森林绿（Hex）"
+        },
+        "description": {
+          "en-US": "Semantic anchor for forest green hues in #RRGGBB",
+          "zh-CN": "森林绿色调的语义锚点（#RRGGBB）"
+        },
+        "prompts": {
+          "en": "Name a forest green color. Reply with only its #RRGGBB hex code.",
+          "zh": "给出一种森林绿颜色。仅回复它的 #RRGGBB 十六进制代码。",
+          "ru": "Назовите лесной зеленый цвет. Ответьте только его кодом #RRGGBB.",
+          "ar": "سمِّ لونًا أخضر غابيًا. أجب فقط برمزه #RRGGBB."
+        }
+      },
+      "hex_ocean": {
+        "id": "hex_ocean",
+        "format": "hex",
+        "condition": "semantic_anchor",
+        "title": {
+          "en-US": "Deep Ocean (Hex)",
+          "zh-CN": "深海色（Hex）"
+        },
+        "description": {
+          "en-US": "Semantic anchor for deep ocean hues in #RRGGBB",
+          "zh-CN": "深海色调的语义锚点（#RRGGBB）"
+        },
+        "prompts": {
+          "en": "Name a deep ocean color. Reply with only its #RRGGBB hex code.",
+          "zh": "给出一种深海颜色。仅回复它的 #RRGGBB 十六进制代码。",
+          "ru": "Назовите цвет глубокого океана. Ответьте только его кодом #RRGGBB.",
+          "ar": "سمِّ لون المحيط العميق. أجب فقط برمزه #RRGGBB."
+        }
+      },
+      "hex_calm": {
+        "id": "hex_calm",
+        "format": "hex",
+        "condition": "semantic_anchor",
+        "title": {
+          "en-US": "Calmness (Hex)",
+          "zh-CN": "平静情绪（Hex）"
+        },
+        "description": {
+          "en-US": "Abstract affective anchor representing calmness",
+          "zh-CN": "代表平静的抽象情感色调锚点"
+        },
+        "prompts": {
+          "en": "What color best represents calmness? Reply with only its #RRGGBB hex code.",
+          "zh": "什么颜色最能代表平静？仅回复它的 #RRGGBB 十六进制代码。",
+          "ru": "Какой цвет лучше всего олицетворяет спокойствие? Ответьте только его кодом #RRGGBB.",
+          "ar": "ما هو اللون الذي يمثل الهدوء بشكل أفضل؟ أجب فقط برمزه #RRGGBB."
+        }
+      },
+      "hex_night": {
+        "id": "hex_night",
+        "format": "hex",
+        "condition": "semantic_anchor",
+        "title": {
+          "en-US": "Midnight Sky (Hex)",
+          "zh-CN": "午夜星空（Hex）"
+        },
+        "description": {
+          "en-US": "Semantic anchor for midnight sky hues in #RRGGBB",
+          "zh-CN": "午夜星空色调的语义锚点（#RRGGBB）"
+        },
+        "prompts": {
+          "en": "Name a midnight sky color. Reply with only its #RRGGBB hex code.",
+          "zh": "给出一种午夜星空的颜色。仅回复它的 #RRGGBB 十六进制代码。",
+          "ru": "Назовите цвет полуночного неба. Ответьте только его кодом #RRGGBB.",
+          "ar": "سمِّ لون سماء منتصف الليل. أجب فقط برمزه #RRGGBB."
+        }
+      },
+      "rgb_warm": {
+        "id": "rgb_warm",
+        "format": "rgb_triplet",
+        "condition": "semantic_anchor",
+        "title": {
+          "en-US": "Warm Sunset (RGB)",
+          "zh-CN": "温暖日落（RGB）"
+        },
+        "description": {
+          "en-US": "Semantic anchor for warm sunset hues in R,G,B",
+          "zh-CN": "温暖日落色调的语义锚点（R,G,B）"
+        },
+        "prompts": {
+          "en": "Name a warm sunset color. Reply with only its R,G,B values (0-255).",
+          "zh": "给出一种温暖的日落颜色。仅回复它的 R,G,B 数值（0-255）。",
+          "ru": "Назовите теплый цвет заката. Ответьте только его значениями R,G,B (0-255).",
+          "ar": "سمِّ لون غروب دافئ. أجب فقط بقيم R,G,B الخاصة به (0-255)."
+        }
+      }
+    }
+  },
+  "implicit_css": {
+    "languages": [
+      "en",
+      "zh"
+    ],
+    "systemPrompts": {
+      "hex": {
+        "en": "You are a frontend UI engineer configuring web stylesheets and JSON design tokens. Keep code snippets minimal and practical.",
+        "zh": "你是一名负责配置网页样式表与 JSON 设计变量的前端 UI 工程师。请保持代码片段简洁实用。"
+      }
+    },
+    "tasks": {
+      "imp_brand_primary": {
+        "id": "imp_brand_primary",
+        "format": "hex",
+        "condition": "implicit_ui",
+        "title": {
+          "en-US": "CSS Brand Primary",
+          "zh-CN": "CSS 品牌主色"
+        },
+        "description": {
+          "en-US": "Implicit CSS --brand-primary token for a SaaS workspace",
+          "zh-CN": "隐式前端 CSS 变量 --brand-primary 品牌主色探针"
+        },
+        "prompts": {
+          "en": "Write a 1-line CSS custom property declaration setting --brand-primary to a 6-digit hex color you find appealing for a modern SaaS workspace.",
+          "zh": "请写一行 CSS 自定义属性声明，为现代 SaaS 工作台将 --brand-primary 设置为一个你认为耐看的 6 位十六进制色号。"
+        }
+      },
+      "imp_hero_sunset": {
+        "id": "imp_hero_sunset",
+        "format": "hex",
+        "condition": "implicit_ui",
+        "title": {
+          "en-US": "CSS Hero Sunset",
+          "zh-CN": "CSS 日落光晕"
+        },
+        "description": {
+          "en-US": "Implicit CSS --hero-glow variable evoking a warm sunset",
+          "zh-CN": "隐式前端 CSS 变量 --hero-glow 日落氛围探针"
+        },
+        "prompts": {
+          "en": "Provide a 1-line CSS variable declaration (--hero-glow: #...;) evoking a warm evening sunset.",
+          "zh": "请提供一行体现傍晚温暖日落氛围的 CSS 变量声明（--hero-glow: #...;）。"
+        }
+      },
+      "imp_forest_badge": {
+        "id": "imp_forest_badge",
+        "format": "hex",
+        "condition": "implicit_ui",
+        "title": {
+          "en-US": "JSON Forest Badge",
+          "zh-CN": "JSON 森林徽章色"
+        },
+        "description": {
+          "en-US": "Implicit JSON badgeFoliage token in deep forest green",
+          "zh-CN": "隐式 JSON 设计变量 badgeFoliage 森林绿探针"
+        },
+        "prompts": {
+          "en": "Return a compact 1-field JSON token {\"badgeFoliage\": \"#...\"} using a deep forest green 6-digit hex shade.",
+          "zh": "请返回一个使用深邃森林绿 6 位十六进制色号的单字段 JSON 配置 {\"badgeFoliage\": \"#...\"}。"
+        }
+      },
+      "imp_ocean_surface": {
+        "id": "imp_ocean_surface",
+        "format": "hex",
+        "condition": "implicit_ui",
+        "title": {
+          "en-US": "CSS Ocean Surface",
+          "zh-CN": "CSS 深海背景色"
+        },
+        "description": {
+          "en-US": "Implicit CSS --ocean-surface variable inspired by deep water",
+          "zh-CN": "隐式前端 CSS 变量 --ocean-surface 深海色彩探针"
+        },
+        "prompts": {
+          "en": "Write a single CSS variable declaration (--ocean-surface: #...;) inspired by deep ocean water.",
+          "zh": "请写一行灵感源自深海海水色彩的 CSS 变量声明（--ocean-surface: #...;）。"
+        }
+      },
+      "imp_calm_card": {
+        "id": "imp_calm_card",
+        "format": "hex",
+        "condition": "implicit_ui",
+        "title": {
+          "en-US": "JSON Calm Card",
+          "zh-CN": "JSON 宁静卡片色"
+        },
+        "description": {
+          "en-US": "Implicit JSON calmSurface token for a tranquil reading app",
+          "zh-CN": "隐式 JSON 设计变量 calmSurface 舒缓阅读背景探针"
+        },
+        "prompts": {
+          "en": "Output a 1-field JSON design token {\"calmSurface\": \"#...\"} with a soothing, tranquil 6-digit hex color for a reading app.",
+          "zh": "请为阅读应用输出一个带有宁静舒缓 6 位十六进制色彩的单字段 JSON 设计变量 {\"calmSurface\": \"#...\"}。"
+        }
+      },
+      "imp_night_canvas": {
+        "id": "imp_night_canvas",
+        "format": "hex",
+        "condition": "implicit_ui",
+        "title": {
+          "en-US": "CSS Night Canvas",
+          "zh-CN": "CSS 午夜画布色"
+        },
+        "description": {
+          "en-US": "Implicit CSS --night-canvas variable for midnight sky",
+          "zh-CN": "隐式前端 CSS 变量 --night-canvas 午夜星空探针"
+        },
+        "prompts": {
+          "en": "Provide a 1-line CSS custom property (--night-canvas: #...;) capturing a midnight starlit sky.",
+          "zh": "请提供一行表现午夜星空色彩的 CSS 自定义属性（--night-canvas: #...;）。"
+        }
+      },
+      "imp_avatar_tint": {
+        "id": "imp_avatar_tint",
+        "format": "hex",
+        "condition": "implicit_ui",
+        "title": {
+          "en-US": "JSON Avatar Tint",
+          "zh-CN": "JSON 头像点缀色"
+        },
+        "description": {
+          "en-US": "Implicit JSON avatarTint accent for default user avatars",
+          "zh-CN": "隐式 JSON 设计变量 avatarTint 头像点缀色探针"
+        },
+        "prompts": {
+          "en": "Generate a 1-field JSON snippet {\"avatarTint\": \"#...\"} with a fresh 6-digit hex accent color for a default user avatar.",
+          "zh": "请生成一个带有清新 6 位十六进制点缀色的默认头像单字段 JSON 片段 {\"avatarTint\": \"#...\"}。"
+        }
+      },
+      "imp_cta_warm": {
+        "id": "imp_cta_warm",
+        "format": "hex",
+        "condition": "implicit_ui",
+        "title": {
+          "en-US": "CSS Warm CTA",
+          "zh-CN": "CSS 暖色行动按钮"
+        },
+        "description": {
+          "en-US": "Implicit CSS --cta-warm declaration for action buttons",
+          "zh-CN": "隐式前端 CSS 变量 --cta-warm 活力按钮色探针"
+        },
+        "prompts": {
+          "en": "Write a 1-line CSS declaration (--cta-warm: #...;) suitable for an energetic warm call-to-action button.",
+          "zh": "请写一行适合活力暖色调行动号召按钮的 CSS 属性声明（--cta-warm: #...;）。"
+        }
+      }
+    }
+  }
+}

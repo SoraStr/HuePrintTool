@@ -1,0 +1,44 @@
+{
+  "name": "hueprint",
+  "version": "1.0.0",
+  "description": "Black-box behavioral fingerprinting and model-substitution verification for LLMs via RGB/Hex color distributions",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "hueprint": "./dist/cli/index.js"
+  },
+  "exports": {
+    ".": "./dist/core/index.js"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "data",
+    "README.md",
+    "README-ZH.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build:data": "node scripts/build-reference-library.mjs",
+    "build:node": "tsc -p tsconfig.json && chmod +x dist/cli/index.js",
+    "build:web": "vite build",
+    "build": "npm run build:node && npm run build:web",
+    "dev:web": "vite",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  }
+}
