@@ -15,14 +15,16 @@ Is your API endpoint really serving the model you paid for—or silently swappin
 
 ```bash
 # 1. Launch interactive truecolor TUI (in a TTY terminal)
-npx hueprint
+npx github:SoraStr/HuePrintTool
 
-# 2. Launch the local Apple-HIG Web UI (auto-opens http://127.0.0.1:4173)
-npx hueprint web
+# 2. Launch the local Darkroom Proof Web UI (auto-opens http://127.0.0.1:4173)
+npx github:SoraStr/HuePrintTool web
 
 # 3. Try an instant offline demo with zero API key (match | swap | downgrade | drift)
-npx hueprint demo swap
+npx github:SoraStr/HuePrintTool demo swap
 ```
+
+> On npm v12+ (Node 24+), pass `--allow-git=all` (`npx --allow-git=all github:SoraStr/HuePrintTool ...`), or clone locally and run `npm install && npm run build && npm link` to expose the `hueprint` command directly.
 
 ---
 

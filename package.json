@@ -2,6 +2,26 @@
   "name": "hueprint",
   "version": "1.0.0",
   "description": "Black-box behavioral fingerprinting and model-substitution verification for LLMs via RGB/Hex color distributions",
+  "author": "Kirarin <kirarin@kirarin.dev>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SoraStr/HuePrintTool.git"
+  },
+  "homepage": "https://github.com/SoraStr/HuePrintTool#readme",
+  "bugs": {
+    "url": "https://github.com/SoraStr/HuePrintTool/issues"
+  },
+  "keywords": [
+    "llm",
+    "fingerprinting",
+    "model-verification",
+    "benchmark",
+    "api-audit",
+    "color-distribution",
+    "cli",
+    "tui",
+    "hueprint"
+  ],
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -22,8 +42,9 @@
     "LICENSE"
   ],
   "scripts": {
+    "prepare": "npm run build",
     "build:data": "node scripts/build-reference-library.mjs",
-    "build:node": "tsc -p tsconfig.json && chmod +x dist/cli/index.js",
+    "build:node": "tsc -p tsconfig.json && node -e \"try{require('fs').chmodSync('dist/cli/index.js',0o755)}catch{}\"",
     "build:web": "vite build",
     "build": "npm run build:node && npm run build:web",
     "dev:web": "vite",

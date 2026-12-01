@@ -15,14 +15,16 @@
 
 ```bash
 # 1. 启动全彩交互式终端 TUI（在 TTY 终端中）
-npx hueprint
+npx github:SoraStr/HuePrintTool
 
 # 2. 启动本地 WebUI 控制台（自动打开 http://127.0.0.1:4173）
-npx hueprint web
+npx github:SoraStr/HuePrintTool web
 
 # 3. 无需 API Key，一键回放真实留出集演示场景（match | swap | downgrade | drift）
-npx hueprint demo swap
+npx github:SoraStr/HuePrintTool demo swap
 ```
+
+> 若使用 npm v12+（Node 24+），请添加 `--allow-git=all` 参数（如 `npx --allow-git=all github:SoraStr/HuePrintTool ...`）；也可本地克隆后执行 `npm install && npm run build && npm link` 直接使用 `hueprint` 命令。
 
 ---
 
