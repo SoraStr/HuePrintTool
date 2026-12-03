@@ -1213,14 +1213,17 @@ function getRepresentativeSwatches(cell: CellSummary, count = 3): { rgbs: [numbe
 
 export function modelToCellSummaries(
   model: ReferenceModel,
-  preferImplicit = false
+  mode: boolean | "standard" | "implicit" | "both" = false
 ): Record<string, CellSummary> {
+  const resolvedMode = typeof mode === "boolean" ? (mode ? "implicit" : "standard") : mode;
   const hasStandard = Object.keys(model.cells).length > 0;
   const hasImplicit = Boolean(model.implicitCells && Object.keys(model.implicitCells).length > 0);
   const source =
-    (preferImplicit || !hasStandard) && hasImplicit
-      ? model.implicitCells!
-      : model.cells;
+    resolvedMode === "both"
+      ? { ...model.cells, ...(model.implicitCells ?? {}) }
+      : (resolvedMode === "implicit" || !hasStandard) && hasImplicit
+        ? model.implicitCells!
+        : model.cells;
   const out: Record<string, CellSummary> = {};
   for (const [ck, cell] of Object.entries(source)) {
     const sum = summarizeReferenceCell(cell);
@@ -2325,8 +2328,12 @@ export function renderVerificationReport(
   }
 
   const queryCells = samples.length > 0 ? groupSamplesByCell(samples, 1.0) : {};
-  const isImplicit = Object.keys(queryCells).some((k) => k.startsWith("imp_"));
-  const refCells = refModel ? modelToCellSummaries(refModel, isImplicit) : undefined;
+  const qKeys = Object.keys(queryCells);
+  const hasImplicit = qKeys.some((k) => k.startsWith("imp_"));
+  const hasStandard = qKeys.some((k) => !k.startsWith("imp_"));
+  const cellMode: "standard" | "implicit" | "both" =
+    hasImplicit && hasStandard ? "both" : hasImplicit ? "implicit" : "standard";
+  const refCells = refModel ? modelToCellSummaries(refModel, cellMode) : undefined;
 
   if (options.showDna !== false && Object.keys(queryCells).length > 0) {
     lines.push("");

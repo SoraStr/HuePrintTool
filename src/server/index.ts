@@ -319,9 +319,12 @@ function summarizeLibraryModel(model: ReferenceModel) {
 
 function getModelSourceCells(
   model: ReferenceModel,
-  isImplicit: boolean
+  mode: "standard" | "implicit" | "both"
 ): Record<string, ReferenceCell> {
-  if (isImplicit && model.implicitCells && Object.keys(model.implicitCells).length > 0) {
+  if (mode === "both") {
+    return { ...model.cells, ...(model.implicitCells ?? {}) };
+  }
+  if (mode === "implicit" && model.implicitCells && Object.keys(model.implicitCells).length > 0) {
     return model.implicitCells;
   }
   return model.cells;
@@ -456,7 +459,7 @@ async function resolveTargetWithSavedEndpoint(
 function buildSharedPointsForModel(
   model: ReferenceModel | undefined,
   queryCells: Record<string, ReturnType<typeof groupSamplesByCell>[string]>,
-  isImplicit: boolean
+  cellMode: "standard" | "implicit" | "both"
 ): {
   sharedKeys: string[];
   refPointsByCell: PointsByCell;
@@ -465,7 +468,7 @@ function buildSharedPointsForModel(
   const refPointsByCell: PointsByCell = {};
   const cellDistancesByCell: Record<string, number> = {};
   if (!model) return { sharedKeys: [], refPointsByCell, cellDistancesByCell };
-  const sourceCells = getModelSourceCells(model, isImplicit);
+  const sourceCells = getModelSourceCells(model, cellMode);
   const sharedKeys = Object.keys(queryCells)
     .filter((ck) => ck in sourceCells && queryCells[ck].n_valid > 0)
     .sort();
@@ -499,7 +502,10 @@ function buildVerificationPointClouds(
 } {
   const queryCells = groupSamplesByCell(samples, 1.0);
   const queryKeys = Object.keys(queryCells).sort();
-  const isImplicit = queryKeys.length > 0 && queryKeys.every((ck) => ck.startsWith("imp_"));
+  const hasImplicit = queryKeys.some((ck) => ck.startsWith("imp_"));
+  const hasStandard = queryKeys.some((ck) => !ck.startsWith("imp_"));
+  const cellMode: "standard" | "implicit" | "both" =
+    hasImplicit && hasStandard ? "both" : hasImplicit ? "implicit" : "standard";
 
   const targetModelId =
     report.claimedModelResolved?.modelId ?? report.topCandidate?.modelId ?? null;
@@ -510,7 +516,7 @@ function buildVerificationPointClouds(
   const { sharedKeys, refPointsByCell, cellDistancesByCell } = buildSharedPointsForModel(
     targetModel,
     queryCells,
-    isImplicit
+    cellMode
   );
 
   const queryPointsByCell: PointsByCell = {};
@@ -520,7 +526,7 @@ function buildVerificationPointClouds(
   let topCandidateCellDistancesByCell: Record<string, number> | undefined;
   if (report.topCandidate && report.topCandidate.modelId !== targetModelId) {
     const topModel = library.models.find((m) => m.id === report.topCandidate!.modelId);
-    const topRes = buildSharedPointsForModel(topModel, queryCells, isImplicit);
+    const topRes = buildSharedPointsForModel(topModel, queryCells, cellMode);
     topCandidatePointsByCell = topRes.refPointsByCell;
     topCandidateCellDistancesByCell = topRes.cellDistancesByCell;
     for (const ck of topRes.sharedKeys) {

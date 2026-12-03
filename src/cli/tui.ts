@@ -1440,16 +1440,20 @@ export function renderTuiFrame(
     const remBudget = Math.max(2, bodyBudget - bodyLines.length);
     const targetCand = report.claimedModelResolved ?? report.topCandidate;
     const queryCells = groupSamplesByCell(samples, 1.0);
-    const isImplicit = Object.keys(queryCells).some((k) => k.startsWith("imp_"));
+    const qKeys = Object.keys(queryCells);
+    const hasImplicit = qKeys.some((k) => k.startsWith("imp_"));
+    const hasStandard = qKeys.some((k) => !k.startsWith("imp_"));
+    const cellMode: "standard" | "implicit" | "both" =
+      hasImplicit && hasStandard ? "both" : hasImplicit ? "implicit" : "standard";
     const refModelId = report.claimedModelResolved?.modelId ?? report.topCandidate?.modelId;
     const refModel = refModelId && state.library ? state.library.models.find((m) => m.id === refModelId) ?? null : null;
-    const refCells = refModel ? modelToCellSummaries(refModel, isImplicit) : undefined;
+    const refCells = refModel ? modelToCellSummaries(refModel, cellMode) : undefined;
     const top1Id = report.topCandidate?.modelId;
     const top1Model =
       top1Id && top1Id !== refModelId && state.library
         ? state.library.models.find((m) => m.id === top1Id) ?? null
         : null;
-    const candCells = top1Model ? modelToCellSummaries(top1Model, isImplicit) : undefined;
+    const candCells = top1Model ? modelToCellSummaries(top1Model, cellMode) : undefined;
 
     if (state.resultTab === 0) {
       const metricName = report.thresholdUsed.metric;
@@ -1474,9 +1478,16 @@ export function renderTuiFrame(
           : (report.attributionGate
               ? !report.attributionGate.passed
               : isTopNeighborsBelowCutoff(report.topCandidates, 10))
-            ? loc === "zh-CN"
-              ? "按 r 深度复核 (+30 次) 复核路由特征"
-              : "Press r for deep confirm (+30 calls)"
+            ? report.attributionGate &&
+              report.attributionGate.reason !== "excess_dispersion" &&
+              report.attributionGate.excessDispersion != null &&
+              report.attributionGate.excessDispersion <= 0.02
+              ? loc === "zh-CN"
+                ? "按 r 深度复核 (+30 次) 确认归因"
+                : "Press r for deep confirm (+30 calls) to confirm attribution"
+              : loc === "zh-CN"
+                ? "按 r 深度复核 (+30 次) 复核路由特征"
+                : "Press r for deep confirm (+30 calls)"
             : loc === "zh-CN"
               ? "按 r 深度复核 (+30 次) 锁定真实模型"
               : "Press r for deep confirm (+30 calls)"

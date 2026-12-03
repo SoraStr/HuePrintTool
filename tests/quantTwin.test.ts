@@ -86,6 +86,17 @@ describe("Quantization-twin caveat (GPT-6.1 Sol / GPT-6 Astra)", () => {
       refMedianN: 6,
       top1ScoreU: 68,
       gap12: 3,
+      excessDispersion: 0.05,
+    };
+    const belowQuickTightGate: AttributionGateResult = {
+      policy: "abg-core",
+      mode: "quick",
+      modeCutoff: 74,
+      passed: false,
+      reason: "below_cutoff",
+      refMedianN: 6,
+      top1ScoreU: 68,
+      gap12: 3,
       excessDispersion: 0.01,
     };
     const dispDeepGate: AttributionGateResult = {
@@ -102,6 +113,13 @@ describe("Quantization-twin caveat (GPT-6.1 Sol / GPT-6 Astra)", () => {
     expect(getLowNeighborNotice(low10, "zh-CN", { verdict: "mismatch", attributionGate: belowQuickGate })).toBe(
       `Top-10 最近邻均低于 74 分：${LOW_NEIGHBOR_COPY_ZH}。`
     );
+    const tightNotice = getLowNeighborNotice(low10, "zh-CN", {
+      verdict: "mismatch",
+      attributionGate: belowQuickTightGate,
+    });
+    expect(tightNotice).toContain("样本内分布收敛");
+    expect(tightNotice).toContain("Δ=0.010");
+    expect(tightNotice).not.toContain("该网关采用混合路由");
     expect(getLowNeighborNotice(low10, "en-US", { verdict: "mismatch", attributionGate: dispDeepGate })).toBe(
       `Elevated within-cell dispersion (Δ=0.125 > ${ABG_CORE_MAX_EXCESS_DISPERSION.toFixed(3)}): ${LOW_NEIGHBOR_COPY_EN}.`
     );

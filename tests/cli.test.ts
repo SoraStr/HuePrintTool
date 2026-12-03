@@ -1732,4 +1732,135 @@ describe("HuePrint CLI Runner & Commands", () => {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("supports joint standard + stealth cell merging and renders input_token_variance & near-neighbor headlines in CLI & TUI", async () => {
+    const library = await loadReferenceLibrary();
+    const fable52 = library.models.find((m) => m.id === "anthropic/claude-fable-5.2")!;
+    expect(fable52).toBeDefined();
+
+    const stdOnly = modelToCellSummaries(fable52, "standard");
+    const impOnly = modelToCellSummaries(fable52, "implicit");
+    const mergedBoth = modelToCellSummaries(fable52, "both");
+    expect(Object.keys(mergedBoth).some((k) => k.startsWith("imp_"))).toBe(true);
+    expect(Object.keys(mergedBoth).some((k) => !k.startsWith("imp_"))).toBe(true);
+    expect(Object.keys(mergedBoth).length).toBe(
+      Object.keys(stdOnly).length + Object.keys(impOnly).length
+    );
+
+    const reportPlain = stripAnsi(
+      renderVerificationReport(
+        {
+          locale: "zh-CN",
+          verdict: "mismatch",
+          matchScore: 28,
+          headline: "与 anthropic/claude-fable-5.2 不符，核心色板接近 anthropic/claude-fable-5.1（未达硬归因门槛）",
+          summary: "实测明显偏离 anthropic/claude-fable-5.2（距离 0.1450 > 阈值 0.0882）。",
+          claimedModelInput: "anthropic/claude-fable-5.2",
+          claimedModelResolved: null,
+          topCandidate: {
+            modelId: "anthropic/claude-fable-5.1",
+            displayName: "Claude Fable 5.1",
+            vendor: "anthropic",
+            family: "anthropic-claude",
+            sublineage: "claude-fable-5",
+            signatureSwatches: ["#2B6CB0"],
+            sharedCells: 36,
+            matchScore: 76,
+            metrics: {
+              robust_manifold: 0.12,
+              hybrid: 0.18,
+              hybrid_reg: 0.17,
+              soft_voxel_jsd: 0.19,
+              energy_reg: 0.06,
+              voxel_jsd: 0.25,
+              hex_jsd: 0.29,
+              energy_norm: 0.12,
+              energy_raw: 2.1,
+              w2_norm: 0.14,
+              w2_raw: 7.4,
+              w2_centroid: 4.5,
+              w2_cov: 2.9,
+              side_jsd: 0.05,
+              u_e2: 0.11,
+              u_reg_signed: 0.04,
+              u_reg_clipped: 0.04,
+            },
+            sameFamilyAsClaimed: true,
+          },
+          topCandidates: [],
+          sameFamilyDowngrade: false,
+          sameModelVariant: false,
+          recommendStage2: false,
+          attributionMetric: "energy_hybrid",
+          attributionConfirmed: false,
+          stageUsed: "stage2",
+          thresholdUsed: { protocol: "B6v6", metric: "energy_reg", tauMid: 0.0882 },
+          permutationPValue: 0.001,
+          queryStats: {
+            totalResponses: 36,
+            validResponses: 36,
+            validityRate: 1,
+            activeCells: 18,
+            medianHexEntropyBits: 1.5,
+            medianVoxelEntropyBits: 1.2,
+            medianLatencyMs: 650,
+            signatureSwatches: ["#2B6CB0"],
+            reportedModels: ["claude-fable-5-2"],
+          },
+          anomalies: [
+            {
+              code: "input_token_variance",
+              severity: "warning",
+              title: "同探针输入 Token 账单跳变（疑似改写请求或多套壳混接）",
+              detail: "共 2/20 个相同请求单元出现 input_tokens 上下波动（如 hex_favorite|en: 83~90）。",
+              count: 2,
+              share: 0.1,
+            },
+          ],
+        },
+        [],
+        library,
+        { locale: "zh-CN", colorMode: "none", maxWidth: 100 }
+      )
+    );
+    expect(reportPlain).toContain("核心色板接近 anthropic/claude-fable-5.1");
+    expect(reportPlain).toContain("同探针输入 Token 账单跳变");
+
+    const panelPlain = stripAnsi(
+      renderVerdictOverviewPanel({
+        verdict: "mismatch",
+        headline: "Does not match anthropic/claude-fable-5.2 — Core palette close to anthropic/claude-fable-5.1 (below hard gate)",
+        score: 28,
+        summary: "Clearly diverges from claimed baseline while dispersion stays tight.",
+        anomalies: [
+          {
+            code: "injected_system_prompt",
+            severity: "warning",
+            title: "Hidden system prompt injection suspected",
+            detail: "36 response(s) billed ~900 input tokens.",
+          },
+          {
+            code: "input_token_variance",
+            severity: "warning",
+            title: "Inconsistent input_tokens on identical prompts",
+            detail: "2/20 cell(s) billed fluctuating input_tokens.",
+          },
+          {
+            code: "cross_gateway_surface_drift",
+            severity: "info",
+            title: "Surface syntax / gateway drift",
+            detail: "Discrete Hex JSD is elevated.",
+          },
+        ],
+        distance: 0.145,
+        tauMid: 0.0882,
+        metricName: "energy_reg",
+        width: 80,
+        budget: 28,
+        ctx: { locale: "en-US", colorMode: "none", theme: "light", pal: getPalette("light") },
+      }).join("\n")
+    );
+    expect(panelPlain).toContain("Inconsistent input_tokens on identical prompts");
+    expect(panelPlain).toContain("Surface syntax / gateway drift");
+  });
 });

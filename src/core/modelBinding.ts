@@ -72,6 +72,67 @@ export function matchReferenceModel<T extends BindableModel>(
   return null;
 }
 
+/**
+ * Normalize model identifiers across vendor prefixes, snapshot tags, and digit separators
+ * (e.g. `claude-fable-5-2` == `anthropic/claude-fable-5.2`, `claude-sonnet-4-5-20250929` == `claude-sonnet-4.5`).
+ */
+export function canonicalizeModelSlug(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "";
+  let slug = trimmed.replace(/^@cf\/[^/]+\//, "");
+  if (slug.includes("/")) {
+    slug = slug.split("/").pop()!;
+  }
+  slug = slug.replace(/^(?:gw|or|s3|cf)-/, "");
+  slug = slug.replace(/-(?:20\d{6}|20\d{2}-\d{2}-\d{2}|latest|preview(?:-\d{2}-\d{4})?)$/i, "");
+  slug = slug.replace(/(\d)[_-](\d)/g, "$1.$2").replace(/(\d)[_-](\d)/g, "$1.$2");
+  return slug;
+}
+
+/**
+ * Check whether an API response `reported_model` header agrees with the claimed model
+ * without false positives from vendor prefixes, hyphen/dot differences, or snapshot date suffixes.
+ */
+export function isReportedModelConsistent(
+  claimedModel: string,
+  reportedModel: string,
+  options?: {
+    claimedRefId?: string | null;
+    claimedAliases?: readonly string[];
+    libraryModels?: readonly BindableModel[];
+  }
+): boolean {
+  const claimTrim = claimedModel.trim();
+  const repTrim = reportedModel.trim();
+  if (!claimTrim || !repTrim) return true;
+
+  const repLower = repTrim.toLowerCase();
+  if (options?.claimedAliases?.some((a) => a.toLowerCase() === repLower)) {
+    return true;
+  }
+
+  if (options?.libraryModels && options.libraryModels.length > 0) {
+    const repHit = matchReferenceModel(options.libraryModels, repTrim);
+    const claimCanonical =
+      options.claimedRefId ??
+      matchReferenceModel(options.libraryModels, claimTrim)?.model.id ??
+      null;
+    if (repHit && claimCanonical) {
+      return repHit.model.id.toLowerCase() === claimCanonical.toLowerCase();
+    }
+  }
+
+  const cSlug = canonicalizeModelSlug(options?.claimedRefId ?? claimTrim);
+  const rSlug = canonicalizeModelSlug(repTrim);
+  if (!cSlug || !rSlug) return true;
+  if (cSlug === rSlug) return true;
+
+  if (rSlug.startsWith(`${cSlug}-`) && /^\d/.test(rSlug.slice(cSlug.length + 1))) {
+    return true;
+  }
+  return false;
+}
+
 /** Auto-bind the claimed model from the request model ID. */
 export function autoBindClaimedModel(models: readonly BindableModel[], requestModelId: string): ModelBinding {
   const hit = matchReferenceModel(models, requestModelId);
@@ -98,24 +159,24 @@ export function resolveModelBinding(options: {
   return autoBindClaimedModel(options.models, requestModelId);
 }
 
-/** Short bilingual label for the binding state, e.g. `自动绑定 · 别名 gw-gpt-6-astra`. */
+/** Short bilingual label for the binding state, e.g. `自动绑定（别名 gw-gpt-6-astra）`. */
 export function formatBindingLabel(binding: ModelBinding, locale: "zh-CN" | "en-US"): string {
   const zh = locale === "zh-CN";
   switch (binding.source) {
     case "exact":
-      return zh ? "自动绑定 · ID 一致" : "Auto-bound · exact ID";
+      return zh ? "自动绑定（ID 一致）" : "Auto-bound (exact ID)";
     case "alias":
     case "normalized":
       return binding.matchedAlias
         ? zh
-          ? `自动绑定 · 别名 ${binding.matchedAlias}`
-          : `Auto-bound · alias ${binding.matchedAlias}`
+          ? `自动绑定（别名 ${binding.matchedAlias}）`
+          : `Auto-bound (alias ${binding.matchedAlias})`
         : zh
-          ? "自动绑定 · 名称匹配"
-          : "Auto-bound · name match";
+          ? "自动绑定（名称匹配）"
+          : "Auto-bound (name match)";
     case "manual":
       return zh ? "手动指定" : "Manual";
     default:
-      return zh ? "未匹配基线 · 盲测归因" : "No baseline · blind attribution";
+      return zh ? "未匹配基线（盲测归因）" : "No baseline (blind attribution)";
   }
 }

@@ -682,8 +682,8 @@ export function renderVerdictOverviewPanel(options: {
       });
     }
 
-    const gaugeReserve = distance != null ? 4 : 0;
-    const anomReserve = anomalies.length > 0 ? Math.min(4, anomalies.length * 2 + 1) : 0;
+    const gaugeReserve = distance != null ? 3 : 0;
+    const anomReserve = anomalies.length > 0 ? Math.min(3, anomalies.length * 2) : 0;
     const availForSummary = Math.max(2, budget - lines.length - gaugeReserve - anomReserve - 1);
     lines.push("");
     for (const sl of wrapPlainText(summary, wrapW, Math.min(5, availForSummary))) {
@@ -692,16 +692,23 @@ export function renderVerdictOverviewPanel(options: {
   }
 
   if (anomalies.length > 0 && budget - lines.length >= 4) {
-    if (!tightMode) lines.push("");
-    const anomCap = tightMode ? 1 : 2;
+    const minPostAnom = distance != null ? 3 : 0;
+    const compactAnom = budget <= 16 || wrapW < 56;
+    if (!tightMode && budget - lines.length >= minPostAnom + 3) lines.push("");
+    const anomCap = tightMode ? 1 : 3;
     for (const a of anomalies.slice(0, anomCap)) {
-      if (budget - lines.length <= 3) break;
+      const remaining = budget - lines.length - minPostAnom;
+      if (remaining <= 0) break;
       const aStyle = a.severity === "critical" ? ctx.pal.danger : a.severity === "warning" ? ctx.pal.warning : ctx.pal.accent;
       const pct = a.share != null ? ` (${(a.share * 100).toFixed(1)}%)` : "";
       if (tightMode) {
         lines.push(`  ${styleText(truncateVisible(`⚠ ${a.title}${pct}`, wrapW), ctx.colorMode, aStyle)}`);
+      } else if (compactAnom) {
+        for (const al of wrapPlainText(`⚠ ${a.title}${pct}`, wrapW, Math.min(2, remaining))) {
+          lines.push(`  ${styleText(al, ctx.colorMode, aStyle)}`);
+        }
       } else {
-        for (const al of wrapPlainText(`• ${a.title}: ${a.detail}`, wrapW, 2)) {
+        for (const al of wrapPlainText(`• ${a.title}: ${a.detail}`, wrapW, Math.min(2, remaining))) {
           lines.push(`  ${styleText(al, ctx.colorMode, aStyle)}`);
         }
       }

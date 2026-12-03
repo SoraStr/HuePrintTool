@@ -348,6 +348,7 @@ export interface AnomalyItem {
     | "unrequested_reasoning_traces"
     | "hidden_token_overhead"
     | "injected_system_prompt"
+    | "input_token_variance"
     | "mixed_upstream_telemetry"
     | "response_caching_suspect"
     | "low_entropy_replay_suspect"

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAppServer, startServer } from "../src/server/index.js";
-import type { ProbeSample } from "../src/core/index.js";
+import { loadReferenceLibrary, parseColorResponse, type ProbeSample } from "../src/core/index.js";
 
 interface SseEvent {
   event: string;
@@ -777,5 +777,95 @@ describe("HuePrint HTTP & SSE Server", () => {
       count: number;
     };
     expect(listAfter.count).toBe(0);
+  });
+
+  it("supports joint 36-cell reanalyze & point clouds, smart reported_model consistency, and input_token_variance", async () => {
+    const library = await loadReferenceLibrary();
+    const fable51 = library.models.find((m) => m.id === "anthropic/claude-fable-5.1")!;
+    expect(fable51).toBeDefined();
+
+    const toHex = (rgb: readonly [number, number, number]) =>
+      "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+
+    const jointCells = { ...fable51.cells, ...(fable51.implicitCells ?? {}) };
+    const samples: ProbeSample[] = [];
+    for (const ck of Object.keys(jointCells).sort()) {
+      const [taskId, lang] = ck.split("|");
+      const pts = jointCells[ck].rgb;
+      for (let r = 0; r < 3; r++) {
+        const rgb = pts[r % pts.length];
+        const format = taskId.startsWith("rgb_") ? ("rgb_triplet" as const) : ("hex" as const);
+        const raw = format === "rgb_triplet" ? `${rgb[0]},${rgb[1]},${rgb[2]}` : toHex(rgb);
+        const tok =
+          ck === "hex_favorite|en"
+            ? r === 2
+              ? 90
+              : 83
+            : ck === "rgb_random|en"
+              ? r >= 1
+                ? 107
+                : 90
+              : 95;
+        samples.push({
+          trial_key: `srv-joint|${ck}|T1.0|r${r + 1}`,
+          task_id: taskId,
+          condition: ck.startsWith("imp_") ? "implicit_ui" : "semantic_anchor",
+          format,
+          lang: lang as "en" | "zh",
+          temperature: 1.0,
+          rep: r + 1,
+          reported_model: "claude-fable-5-2",
+          raw_text: raw,
+          explicit_reasoning: "",
+          usage: { input_tokens: tok, output_tokens: 8, reasoning_tokens: null, cached_tokens: 0 },
+          parsed: parseColorResponse(raw, format, ""),
+        });
+      }
+    }
+
+    const reanalyzeRes = await fetch(`${appBaseUrl}/api/reanalyze`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "verify",
+        claimedModel: "anthropic/claude-fable-5.2",
+        samples,
+        locale: "zh-CN",
+      }),
+    });
+    expect(reanalyzeRes.status).toBe(200);
+    const reanalyzeJson = (await reanalyzeRes.json()) as {
+      report: {
+        topCandidate?: { modelId: string; sharedCells: number };
+        anomalies: Array<{ code: string }>;
+      };
+    };
+    expect(reanalyzeJson.report.topCandidate?.sharedCells ?? 0).toBeGreaterThan(30);
+    expect(reanalyzeJson.report.anomalies.some((a) => a.code === "input_token_variance")).toBe(true);
+    expect(reanalyzeJson.report.anomalies.some((a) => a.code === "reported_model_mismatch")).toBe(false);
+
+    // Passing Stealth samples as previousSamples while running a Standard preset exercises `cellMode === "both"` point clouds
+    const stealthPrev = samples.filter((s) => s.task_id.startsWith("imp_"));
+    const jointAuditRes = await fetch(`${appBaseUrl}/api/audit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: mockOpenAiUrl,
+        apiKey: "sk-srv-joint",
+        model: "claude-fable-5.2",
+        preset: "quick",
+        previousSamples: stealthPrev,
+        concurrency: 8,
+      }),
+    });
+    expect(jointAuditRes.status).toBe(200);
+    const jointEvents = parseSseStream(await jointAuditRes.text());
+    const jointPayload = jointEvents.find((e) => e.event === "result")!.data as {
+      referencePointsByCell: Record<string, unknown>;
+      queryPointsByCell: Record<string, unknown>;
+    };
+    const refKeys = Object.keys(jointPayload.referencePointsByCell);
+    expect(refKeys.some((k) => k.startsWith("imp_"))).toBe(true);
+    expect(refKeys.some((k) => !k.startsWith("imp_"))).toBe(true);
   });
 });

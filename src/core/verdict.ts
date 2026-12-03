@@ -153,12 +153,14 @@ function evaluateAttributionGate(params: {
 
 function summarizeModelCells(
   model: ReferenceModel,
-  preferImplicit: boolean
+  mode: "standard" | "implicit" | "both"
 ): Record<string, CellSummary> {
   const sourceCells: Record<string, ReferenceCell> =
-    preferImplicit && model.implicitCells && Object.keys(model.implicitCells).length > 0
-      ? model.implicitCells
-      : model.cells;
+    mode === "both"
+      ? { ...model.cells, ...(model.implicitCells ?? {}) }
+      : mode === "implicit" && model.implicitCells && Object.keys(model.implicitCells).length > 0
+        ? model.implicitCells
+        : model.cells;
   const out: Record<string, CellSummary> = {};
   for (const [ck, cell] of Object.entries(sourceCells)) {
     const sum = summarizeReferenceCell(cell);
@@ -366,8 +368,19 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
 
   const queryCells = groupSamplesByCell(options.samples, 1.0);
   const queryCellKeys = Object.keys(queryCells);
-  const isImplicit =
-    queryCellKeys.length > 0 && queryCellKeys.every((ck) => ck.startsWith("imp_"));
+  const hasImplicit = queryCellKeys.some((ck) => ck.startsWith("imp_"));
+  const hasStandard = queryCellKeys.some((ck) => !ck.startsWith("imp_"));
+  const cellMode: "standard" | "implicit" | "both" =
+    hasImplicit && hasStandard ? "both" : hasImplicit ? "implicit" : "standard";
+  const isImplicit = cellMode === "implicit";
+  const queryHasReasoning = options.samples.some((s) =>
+    Boolean(
+      s.parsed?.has_reasoning_trace ||
+        s.explicit_reasoning ||
+        (s.parsed?.reasoning_char_len ?? 0) > 0 ||
+        (s.usage?.reasoning_tokens ?? 0) > 0
+    )
+  );
 
   const validSamples = options.samples.filter((s) => s.parsed?.status === "valid");
   const latencies = options.samples
@@ -439,6 +452,9 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       anomalies: detectQueryAnomalies(options.samples, {
         locale,
         claimedModel: options.claimedModel,
+        claimedRefId: claimedRef?.id ?? null,
+        claimedAliases: claimedRef?.aliases,
+        libraryModels: library.models,
       }),
     };
   }
@@ -449,14 +465,16 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
   const claimedDescriptor = claimedRef ?? { id: options.claimedModel };
 
   for (const model of library.models) {
-    const refCells = summarizeModelCells(model, isImplicit);
+    const refCells = summarizeModelCells(model, cellMode);
     const refCellCount = Object.keys(refCells).length;
     if (refCellCount < 2) continue;
     const minRequiredForModel = Math.max(
       2,
       Math.min(baseMinRequired, Math.ceil(refCellCount * 0.6))
     );
-    const agg = computeAggregateDistance(refCells, queryCells);
+    const agg = computeAggregateDistance(refCells, queryCells, {
+      includeReasoningSideChannel: queryHasReasoning,
+    });
     if (!agg || agg.sharedCells.length < minRequiredForModel) continue;
 
     modelCellsCache.set(model.id, refCells);
@@ -544,6 +562,34 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
     }
   };
 
+  const effClaimed = claimedCandidate
+    ? candidateEffectiveMetric(claimedCandidate.metrics, thresh)
+    : null;
+  if (effClaimed) {
+    syncEffectiveThreshold(effClaimed);
+  }
+
+  const refCellsForAnomaly = claimedCandidate
+    ? modelCellsCache.get(claimedCandidate.modelId)
+    : topCandidate
+      ? modelCellsCache.get(topCandidate.modelId)
+      : undefined;
+
+  const anomalies = detectQueryAnomalies(options.samples, {
+    locale,
+    claimedModel: options.claimedModel,
+    claimedRefId: claimedRef?.id ?? null,
+    claimedAliases: claimedRef?.aliases,
+    libraryModels: library.models,
+    refCells: refCellsForAnomaly,
+    queryCells,
+    aggMetrics: claimedCandidate?.metrics ?? null,
+    tauMid: effectiveTauMid,
+  });
+  const hasRoutingOrTokenMutation = anomalies.some(
+    (a) => a.code === "mixed_upstream_telemetry" || a.code === "input_token_variance"
+  );
+
   if (!claimedRef || !claimedCandidate) {
     const missingStealthBaseline =
       Boolean(claimedRef) &&
@@ -619,10 +665,10 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
       );
     }
   } else {
-    const effClaimed = candidateEffectiveMetric(claimedCandidate.metrics, thresh);
-    syncEffectiveThreshold(effClaimed);
-    const dClaimed = effClaimed.dist;
-    const tau = effClaimed.tau;
+    const resolvedClaimed = effClaimed ?? candidateEffectiveMetric(claimedCandidate.metrics, thresh);
+    syncEffectiveThreshold(resolvedClaimed);
+    const dClaimed = resolvedClaimed.dist;
+    const tau = resolvedClaimed.tau;
     matchScore = distanceToMatchScore(dClaimed, tau);
 
     const attrClaimed = attributionCompositeRatio(claimedCandidate.metrics, thresh.tauEnergy, thresh.tauHybrid);
@@ -666,14 +712,31 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         sameModelVariant = false;
         sameFamilyDowngrade = false;
         attributionConfirmed = false;
-        headline = dict.verdictHeadlines.suspiciousLowNeighbors(claimedRef.id);
-        summary = dict.verdictSummaries.suspiciousLowNeighbors(
-          claimedRef.id,
-          dClaimed,
-          tau,
-          recommendStage2,
-          attributionGate
-        );
+        if (
+          attributionGate.reason !== "excess_dispersion" &&
+          attributionGate.excessDispersion !== null &&
+          attributionGate.excessDispersion <= 0.02 &&
+          !hasRoutingOrTokenMutation
+        ) {
+          headline = dict.verdictHeadlines.suspiciousTightUnlisted(claimedRef.id);
+          summary = dict.verdictSummaries.suspiciousTightUnlisted(
+            claimedRef.id,
+            dClaimed,
+            tau,
+            attributionGate.modeCutoff,
+            attributionGate.excessDispersion,
+            recommendStage2
+          );
+        } else {
+          headline = dict.verdictHeadlines.suspiciousLowNeighbors(claimedRef.id);
+          summary = dict.verdictSummaries.suspiciousLowNeighbors(
+            claimedRef.id,
+            dClaimed,
+            tau,
+            recommendStage2,
+            attributionGate
+          );
+        }
       } else if (topIsGptProVariant && topCandidate) {
         sameModelVariant = true;
         sameFamilyDowngrade = false;
@@ -724,14 +787,55 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         sameFamilyDowngrade = false;
         sameModelVariant = false;
         recommendStage2 = thresh.stageUsed === "stage1";
-        headline = dict.verdictHeadlines.mismatchLowNeighbors(claimedRef.id);
-        summary = dict.verdictSummaries.mismatchLowNeighbors(
-          claimedRef.id,
-          dClaimed,
-          tau,
-          recommendStage2,
-          attributionGate
-        );
+        const hasStrongNearClue =
+          otherTop &&
+          topCandidate !== null &&
+          attributionGate.reason !== "excess_dispersion" &&
+          (attributionGate.excessDispersion === null || attributionGate.excessDispersion <= 0.04) &&
+          (attributionGate.gap12 ?? 0) >= 12 &&
+          ((attributionGate.top1ScoreU ?? 0) >= 68 ||
+            (topCandidate.matchScore >= 68 && topCandidate.sameFamilyAsClaimed));
+        if (hasStrongNearClue && topCandidate) {
+          headline = dict.verdictHeadlines.mismatchNearNeighborClue(
+            claimedRef.id,
+            topCandidate.modelId
+          );
+          summary = dict.verdictSummaries.mismatchNearNeighborClue(
+            claimedRef.id,
+            dClaimed,
+            tau,
+            topCandidate.modelId,
+            topCandidate.matchScore,
+            attributionGate.gap12 ?? 0,
+            attributionGate.modeCutoff,
+            topCandidate.sameFamilyAsClaimed,
+            recommendStage2
+          );
+        } else if (
+          attributionGate.reason !== "excess_dispersion" &&
+          attributionGate.excessDispersion !== null &&
+          attributionGate.excessDispersion <= 0.02 &&
+          !hasRoutingOrTokenMutation
+        ) {
+          headline = dict.verdictHeadlines.mismatchTightUnlisted(claimedRef.id);
+          summary = dict.verdictSummaries.mismatchTightUnlisted(
+            claimedRef.id,
+            dClaimed,
+            tau,
+            attributionGate.modeCutoff,
+            attributionGate.excessDispersion,
+            recommendStage2
+          );
+        } else {
+          headline = dict.verdictHeadlines.mismatchLowNeighbors(claimedRef.id);
+          summary = dict.verdictSummaries.mismatchLowNeighbors(
+            claimedRef.id,
+            dClaimed,
+            tau,
+            recommendStage2,
+            attributionGate
+          );
+        }
       } else if (confirmedSwap && topCandidate) {
         if (topIsGptProVariant) {
           verdict = "suspicious";
@@ -790,22 +894,20 @@ export async function verifyEndpoint(options: VerifyOptions): Promise<Verificati
         summary = dict.verdictSummaries.mismatchNoMatch(claimedRef.id, dClaimed, tau);
       }
     }
+
+    const claimedRefCells = modelCellsCache.get(claimedRef.id);
+    const claimedSharedNs: number[] = [];
+    if (claimedRefCells) {
+      for (const ck of Object.keys(queryCells)) {
+        const rc = claimedRefCells[ck];
+        if (rc) claimedSharedNs.push(rc.n_valid);
+      }
+    }
+    const claimedRefMedianN = median(claimedSharedNs);
+    if (isImplicit && verdict !== "match" && claimedRefMedianN !== null && claimedRefMedianN <= 3) {
+      summary += dict.verdictSummaries.stealthSmallBaselineHint(claimedRef.id, claimedRefMedianN);
+    }
   }
-
-  const refCellsForAnomaly = claimedCandidate
-    ? modelCellsCache.get(claimedCandidate.modelId)
-    : topCandidate
-      ? modelCellsCache.get(topCandidate.modelId)
-      : undefined;
-
-  const anomalies = detectQueryAnomalies(options.samples, {
-    locale,
-    claimedModel: options.claimedModel,
-    refCells: refCellsForAnomaly,
-    queryCells,
-    aggMetrics: claimedCandidate?.metrics ?? null,
-    tauMid: effectiveTauMid,
-  });
 
   return {
     locale,

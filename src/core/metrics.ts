@@ -8,6 +8,7 @@ import type {
   ReferenceCell,
 } from "./types.js";
 import { getDictionary } from "./i18n.js";
+import { type BindableModel, isReportedModelConsistent } from "./modelBinding.js";
 
 export const RGB_SCALE = 100.0 / 255.0;
 export const ENERGY_DELTA0 = 15.0;
@@ -591,7 +592,11 @@ function isOnlyZeroReasonBins(bins: Record<string, number>): boolean {
   return keys.length === 1 && keys[0] === "0";
 }
 
-export function computeCellDistance(cellA: CellSummary, cellB: CellSummary): CellDistanceMetrics {
+export function computeCellDistance(
+  cellA: CellSummary,
+  cellB: CellSummary,
+  options?: { includeReasoningSideChannel?: boolean }
+): CellDistanceMetrics {
   const dHex = jsdBase2(cellA.hex_counts, cellB.hex_counts);
   const dVoxel = jsdBase2(cellA.voxel_counts, cellB.voxel_counts);
   const dSoftVoxel = jsdBase2(cellA.soft_voxel_counts, cellB.soft_voxel_counts);
@@ -600,15 +605,18 @@ export function computeCellDistance(cellA: CellSummary, cellB: CellSummary): Cel
   const [w2Raw, w2Centroid, w2Cov] = buresWasserstein3d(cellA.rgb_arr, cellB.rgb_arr, W2_COV_REG);
   const dW2Norm = 1.0 - Math.exp(-w2Raw / W2_LENGTH_SCALE);
 
+  const includeCoT = options?.includeReasoningSideChannel ?? true;
   const sideParts: number[] = [jsdBase2(cellA.syntax_counts, cellB.syntax_counts)];
-  if (
-    Object.keys(cellA.think_word_counts).length > 0 ||
-    Object.keys(cellB.think_word_counts).length > 0
-  ) {
-    sideParts.push(jsdBase2(cellA.think_word_counts, cellB.think_word_counts));
-  }
-  if (!isOnlyZeroReasonBins(cellA.reason_len_bins) || !isOnlyZeroReasonBins(cellB.reason_len_bins)) {
-    sideParts.push(jsdBase2(cellA.reason_len_bins, cellB.reason_len_bins));
+  if (includeCoT) {
+    if (
+      Object.keys(cellA.think_word_counts).length > 0 ||
+      Object.keys(cellB.think_word_counts).length > 0
+    ) {
+      sideParts.push(jsdBase2(cellA.think_word_counts, cellB.think_word_counts));
+    }
+    if (!isOnlyZeroReasonBins(cellA.reason_len_bins) || !isOnlyZeroReasonBins(cellB.reason_len_bins)) {
+      sideParts.push(jsdBase2(cellA.reason_len_bins, cellB.reason_len_bins));
+    }
   }
   const dSide = sideParts.reduce((acc, v) => acc + v, 0) / sideParts.length;
 
@@ -641,14 +649,15 @@ export function computeCellDistance(cellA: CellSummary, cellB: CellSummary): Cel
 
 export function computeAggregateDistance(
   cellsA: Record<string, CellSummary>,
-  cellsB: Record<string, CellSummary>
+  cellsB: Record<string, CellSummary>,
+  options?: { includeReasoningSideChannel?: boolean }
 ): { sharedCells: string[]; metrics: CellDistanceMetrics } | null {
   const shared = Object.keys(cellsA)
     .filter((ck) => ck in cellsB && cellsA[ck].n_valid > 0 && cellsB[ck].n_valid > 0)
     .sort();
   if (shared.length === 0) return null;
 
-  const cellResults = shared.map((ck) => computeCellDistance(cellsA[ck], cellsB[ck]));
+  const cellResults = shared.map((ck) => computeCellDistance(cellsA[ck], cellsB[ck], options));
   const avg = (getter: (m: CellDistanceMetrics) => number): number =>
     cellResults.reduce((acc, r) => acc + getter(r), 0) / cellResults.length;
 
@@ -909,6 +918,9 @@ export function detectQueryAnomalies(
   options: {
     locale?: Locale;
     claimedModel?: string;
+    claimedRefId?: string | null;
+    claimedAliases?: readonly string[];
+    libraryModels?: readonly BindableModel[];
     refCells?: Record<string, CellSummary>;
     queryCells?: Record<string, CellSummary>;
     aggMetrics?: CellDistanceMetrics | null;
@@ -1032,6 +1044,7 @@ export function detectQueryAnomalies(
   }
 
   const mixedReasons: string[] = [];
+  let hasBimodalInputSplit = false;
   if (!isMultiAgentModel && withInput.length >= 4) {
     const lowBand = withInput.filter((s) => s.usage!.input_tokens! <= 300);
     const highBand = withInput.filter((s) => s.usage!.input_tokens! >= 600);
@@ -1039,6 +1052,7 @@ export function detectQueryAnomalies(
       const medLow = median(lowBand.map((s) => s.usage!.input_tokens!));
       const medHigh = median(highBand.map((s) => s.usage!.input_tokens!));
       if (medLow != null && medHigh != null && medHigh / medLow >= 4 && medHigh - medLow >= 400) {
+        hasBimodalInputSplit = true;
         mixedReasons.push(
           locale === "zh-CN"
             ? `输入 Token 双峰断层（约 ${Math.round(medHigh)} × ${highBand.length} 次 vs 约 ${Math.round(medLow)} × ${lowBand.length} 次）`
@@ -1062,6 +1076,57 @@ export function detectQueryAnomalies(
       title: dict.anomalies.mixed_upstream_telemetry.title,
       detail: dict.anomalies.mixed_upstream_telemetry.detail(mixedReasons),
     });
+  }
+
+  // Per-cell billed input_tokens variance across byte-identical prompts
+  if (!isMultiAgentModel && !hasBimodalInputSplit && withInput.length >= 4) {
+    const tokenBuckets = new Map<string, { displayKey: string; toks: number[] }>();
+    for (const s of withInput) {
+      const tempKey = (s.temperature ?? 1.0).toFixed(1);
+      const displayKey = `${s.task_id}|${s.lang}`;
+      const bucketKey = `${displayKey}|T${tempKey}`;
+      let bucket = tokenBuckets.get(bucketKey);
+      if (!bucket) {
+        bucket = { displayKey, toks: [] };
+        tokenBuckets.set(bucketKey, bucket);
+      }
+      bucket.toks.push(s.usage!.input_tokens!);
+    }
+
+    const multiSampleCells = Array.from(tokenBuckets.values()).filter((b) => b.toks.length >= 2);
+    const driftingCells: Array<{
+      displayKey: string;
+      minTok: number;
+      maxTok: number;
+      spread: number;
+    }> = [];
+    for (const b of multiSampleCells) {
+      const minTok = Math.min(...b.toks);
+      const maxTok = Math.max(...b.toks);
+      const spread = maxTok - minTok;
+      if (spread >= 2) {
+        driftingCells.push({ displayKey: b.displayKey, minTok, maxTok, spread });
+      }
+    }
+    driftingCells.sort((a, b) => b.spread - a.spread || a.displayKey.localeCompare(b.displayKey));
+    const maxSpread = driftingCells[0]?.spread ?? 0;
+    if ((driftingCells.length >= 2 && maxSpread >= 4) || maxSpread >= 8) {
+      const examples = driftingCells
+        .slice(0, 3)
+        .map((c) => `${c.displayKey}: ${c.minTok}~${c.maxTok}`);
+      anomalies.push({
+        code: "input_token_variance",
+        severity: "warning",
+        title: dict.anomalies.input_token_variance.title,
+        detail: dict.anomalies.input_token_variance.detail(
+          driftingCells.length,
+          multiSampleCells.length,
+          examples
+        ),
+        count: driftingCells.length,
+        share: multiSampleCells.length > 0 ? driftingCells.length / multiSampleCells.length : undefined,
+      });
+    }
   }
 
   // Response caching screen at T=1.0
@@ -1154,15 +1219,17 @@ export function detectQueryAnomalies(
 
   // Reported model header mismatch
   if (options.claimedModel) {
-    const claimedNorm = options.claimedModel.toLowerCase();
     const reportedSet = Array.from(
       new Set(samples.map((s) => s.reported_model).filter((v): v is string => Boolean(v)))
     );
-    const mismatched = reportedSet.filter((rep) => {
-      const rl = rep.toLowerCase();
-      const shortClaim = claimedNorm.includes("/") ? claimedNorm.split("/").pop()! : claimedNorm;
-      return !rl.includes(shortClaim) && !claimedNorm.includes(rl);
-    });
+    const mismatched = reportedSet.filter(
+      (rep) =>
+        !isReportedModelConsistent(options.claimedModel!, rep, {
+          claimedRefId: options.claimedRefId,
+          claimedAliases: options.claimedAliases,
+          libraryModels: options.libraryModels,
+        })
+    );
     if (mismatched.length > 0) {
       anomalies.push({
         code: "reported_model_mismatch",

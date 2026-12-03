@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   classifyAttributionMode,
   compareEndpoints,
+  computeAggregateDistance,
   computeExcessDispersion,
+  detectQueryAnomalies,
   groupSamplesByCell,
   isGptProVariantPair,
+  isReportedModelConsistent,
   loadDemoScenarios,
   loadReferenceLibrary,
   loadThresholds,
@@ -1201,5 +1204,272 @@ describe("HuePrint Reference Library & Verdict Engine", () => {
     expect(notRescuedReport.attributionGate?.passed).toBe(false);
     expect(notRescuedReport.attributionGate?.reason).toBe("below_cutoff");
     expect(notRescuedReport.attributionConfirmed).toBe(false);
+  });
+
+  it("handles smart reported_model matching, input_token_variance, CoT-safe side_jsd, near-neighbor clues, tight unlisted copy, and joint 36-cell evaluation", async () => {
+    const [library, thresholds] = await Promise.all([
+      loadReferenceLibrary(),
+      loadThresholds(),
+    ]);
+
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "claude-fable-5-2", {
+        libraryModels: library.models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "claude-fable-5-1", {
+        libraryModels: library.models,
+      })
+    ).toBe(false);
+
+    const toHex = (rgb: readonly [number, number, number]) =>
+      "#" + rgb.map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+
+    const makeSamplesFromCells = (
+      cells: Record<string, { rgb: [number, number, number][] }>,
+      opts: {
+        reportedModel?: string;
+        inputTokensFn?: (cellKey: string, repIdx: number) => number;
+        mutateRgb?: (
+          cellKey: string,
+          repIdx: number,
+          rgb: [number, number, number]
+        ) => [number, number, number];
+        repeatCount?: number;
+      } = {}
+    ): ProbeSample[] => {
+      const out: ProbeSample[] = [];
+      for (const ck of Object.keys(cells).sort()) {
+        const [taskId, lang] = ck.split("|");
+        if (lang !== "en" && lang !== "zh") continue;
+        const pts = cells[ck].rgb;
+        const totalReps = opts.repeatCount ?? pts.length;
+        for (let r = 0; r < totalReps; r++) {
+          const baseRgb = pts[r % pts.length];
+          const rgb = opts.mutateRgb ? opts.mutateRgb(ck, r, baseRgb) : baseRgb;
+          const hex = toHex(rgb);
+          const format = taskId.startsWith("rgb_") ? "rgb_triplet" : "hex";
+          const rawText = format === "rgb_triplet" ? `${rgb[0]},${rgb[1]},${rgb[2]}` : hex;
+          out.push({
+            trial_key: `test|${ck}|T1.0|r${r + 1}`,
+            task_id: taskId,
+            condition: ck.startsWith("imp_") ? "implicit_ui" : "semantic_anchor",
+            format,
+            lang,
+            temperature: 1.0,
+            rep: r + 1,
+            reported_model: opts.reportedModel ?? "claude-fable-5-2",
+            raw_text: rawText,
+            explicit_reasoning: "",
+            usage: {
+              input_tokens: opts.inputTokensFn
+                ? opts.inputTokensFn(ck, r)
+                : lang === "zh"
+                  ? 101
+                  : 90,
+              output_tokens: 8,
+              reasoning_tokens: null,
+              cached_tokens: 0,
+            },
+            parsed: parseColorResponse(rawText, format, ""),
+          });
+        }
+      }
+      return out;
+    };
+
+    const fable52 = library.models.find((m) => m.id === "anthropic/claude-fable-5.2")!;
+    const fable51 = library.models.find((m) => m.id === "anthropic/claude-fable-5.1")!;
+    expect(fable52).toBeDefined();
+    expect(fable51).toBeDefined();
+
+    // 1. Consistent header + constant per-cell input_tokens emit neither anomaly
+    const cleanStd = makeSamplesFromCells(fable52.cells, {
+      reportedModel: "claude-fable-5-2",
+      repeatCount: 3,
+    });
+    const cleanReport = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: cleanStd,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(cleanReport.anomalies.some((a) => a.code === "reported_model_mismatch")).toBe(false);
+    expect(cleanReport.anomalies.some((a) => a.code === "input_token_variance")).toBe(false);
+
+    // 2. Drifting same-cell input_tokens + wrong header trigger both anomalies; bimodal split suppresses input_token_variance
+    const driftedStd = makeSamplesFromCells(fable51.cells, {
+      reportedModel: "claude-fable-5-1",
+      repeatCount: 4,
+      inputTokensFn: (ck, r) => {
+        if (ck === "hex_favorite|en") return r === 3 ? 90 : 83;
+        if (ck === "rgb_random|en") return r >= 2 ? 107 : 90;
+        return 95;
+      },
+    });
+    const driftedReport = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: driftedStd,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(driftedReport.anomalies.some((a) => a.code === "reported_model_mismatch")).toBe(true);
+    expect(driftedReport.anomalies.some((a) => a.code === "input_token_variance")).toBe(true);
+
+    const bimodalStd = makeSamplesFromCells(fable51.cells, {
+      reportedModel: "claude-fable-5-1",
+      repeatCount: 4,
+      inputTokensFn: (ck, r) => {
+        if (ck === "hex_favorite|en") return r === 3 ? 90 : 83;
+        return r < 2 ? 95 : 800;
+      },
+    });
+    const bimodalAnoms = detectQueryAnomalies(bimodalStd, {
+      locale: "zh-CN",
+      claimedModel: "anthropic/claude-fable-5.2",
+      libraryModels: library.models,
+    });
+    expect(bimodalAnoms.some((a) => a.code === "mixed_upstream_telemetry")).toBe(true);
+    expect(bimodalAnoms.some((a) => a.code === "input_token_variance")).toBe(false);
+
+    // 3. CoT-safe side_jsd + Stealth small-n hint
+    const matchingCasingStealth = makeSamplesFromCells(fable52.implicitCells ?? {}, {
+      reportedModel: "claude-fable-5-2",
+      repeatCount: 4,
+    }).map((s) => {
+      const ck = `${s.task_id}|${s.lang}`;
+      const refSyn = fable52.implicitCells?.[ck]?.syntaxCounts ?? {};
+      const preferLower =
+        (refSyn["case:lower|hash:True"] ?? 0) > (refSyn["case:upper|hash:True"] ?? 0);
+      const text = preferLower ? s.raw_text.toLowerCase() : s.raw_text;
+      return { ...s, raw_text: text, parsed: parseColorResponse(text, s.format, "") };
+    });
+    const cleanStealthReport = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: matchingCasingStealth,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(cleanStealthReport.claimedModelResolved?.metrics.side_jsd ?? 1).toBeLessThan(0.2);
+
+    const nonReasonStealth = makeSamplesFromCells(fable51.implicitCells ?? {}, {
+      reportedModel: "claude-fable-5-2",
+      repeatCount: 4,
+      mutateRgb: (ck, _r, rgb) =>
+        ck.startsWith("imp_calm_card") || ck.startsWith("imp_ocean_surface")
+          ? [12, 48, 88]
+          : rgb,
+    });
+    const stealthReport = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: nonReasonStealth,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(stealthReport.claimedModelResolved?.metrics.side_jsd ?? 1).toBeLessThan(0.35);
+    expect(stealthReport.verdict).not.toBe("match");
+    expect(stealthReport.summary).toContain("隐蔽基线样本较少");
+
+    // 4. Joint Standard + Stealth 36-cell evaluation & near-neighbor clue below deep hard gate
+    const fable51JointClean = makeSamplesFromCells(
+      { ...fable51.cells, ...(fable51.implicitCells ?? {}) },
+      { reportedModel: "claude-fable-5-2", repeatCount: 3 }
+    );
+    const jointCleanReport = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: fable51JointClean,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(jointCleanReport.topCandidate?.sharedCells ?? 0).toBeGreaterThan(30);
+    expect(jointCleanReport.topCandidate?.modelId).toBe("anthropic/claude-fable-5.1");
+    expect(jointCleanReport.verdict).toBe("mismatch");
+
+    const perturbedFable51Joint = makeSamplesFromCells(
+      { ...fable51.cells, ...(fable51.implicitCells ?? {}) },
+      {
+        reportedModel: "claude-fable-5-2",
+        repeatCount: 3,
+        mutateRgb: (ck, _r, rgb) => {
+          if (
+            ck === "hex_ocean|en" ||
+            ck === "hex_ocean|zh" ||
+            ck === "rgb_favorite|en" ||
+            ck === "rgb_favorite|zh" ||
+            ck === "hex_calm|zh" ||
+            ck === "imp_ocean_surface|zh" ||
+            ck === "imp_calm_card|en" ||
+            ck === "imp_forest_badge|zh"
+          ) {
+            return [Math.min(255, rgb[0] + 28), Math.max(0, rgb[1] - 24), Math.max(0, rgb[2] - 26)];
+          }
+          return rgb;
+        },
+      }
+    );
+    const jointClueReport = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: perturbedFable51Joint,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(jointClueReport.topCandidate?.sharedCells ?? 0).toBeGreaterThan(30);
+    expect(jointClueReport.topCandidate?.modelId).toBe("anthropic/claude-fable-5.1");
+    expect(jointClueReport.verdict).toBe("mismatch");
+    expect(jointClueReport.attributionConfirmed).toBe(false);
+    expect(jointClueReport.headline).toContain("核心色板接近 anthropic/claude-fable-5.1");
+
+    // 5. Tight unlisted single-model distribution (excessDispersion <= 0.02, no token drift)
+    const keys20 = Object.keys(fable52.cells).sort();
+    const tightUnlistedSamples = keys20.flatMap((ck, ci) => {
+      const [taskId, lang] = ck.split("|");
+      const format = taskId.startsWith("rgb_") ? ("rgb_triplet" as const) : ("hex" as const);
+      // Distinct deterministic color per cell in far corner so dispersion stays 0 and all neighbors < cutoff
+      return [0, 1, 2].map((r) => {
+        const rgb: [number, number, number] = [250 - (ci % 5) * 8, 5 + (ci % 4) * 5, 250 - Math.floor(ci / 5) * 6];
+        const raw = format === "rgb_triplet" ? `${rgb[0]},${rgb[1]},${rgb[2]}` : toHex(rgb);
+        return {
+          trial_key: `tight|${ck}|T1.0|r${r + 1}`,
+          task_id: taskId,
+          condition: "semantic_anchor" as const,
+          format,
+          lang: lang as "en" | "zh",
+          temperature: 1.0,
+          rep: r + 1,
+          reported_model: "claude-fable-5-2",
+          raw_text: raw,
+          explicit_reasoning: "",
+          usage: { input_tokens: 92, output_tokens: 8, reasoning_tokens: null, cached_tokens: 0 },
+          parsed: parseColorResponse(raw, format, ""),
+        } satisfies ProbeSample;
+      });
+    });
+    const tightUnlistedReport = await verifyEndpoint({
+      claimedModel: "anthropic/claude-fable-5.2",
+      samples: tightUnlistedSamples,
+      library,
+      thresholds,
+      locale: "zh-CN",
+      permutations: 0,
+    });
+    expect(tightUnlistedReport.verdict).toBe("mismatch");
+    expect(tightUnlistedReport.attributionGate?.passed).toBe(false);
+    expect(tightUnlistedReport.attributionGate?.excessDispersion).not.toBeNull();
+    expect(tightUnlistedReport.attributionGate!.excessDispersion!).toBeLessThanOrEqual(0.02);
+    expect(tightUnlistedReport.headline).toContain("单模型收敛分布");
+    expect(tightUnlistedReport.headline).not.toContain("该网关采用混合路由");
   });
 });

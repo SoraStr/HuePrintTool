@@ -5,7 +5,9 @@ import { renderTuiFrame, type TuiState } from "../src/cli/tui.js";
 import { formatModelBindingLine, stripAnsi } from "../src/cli/visuals.js";
 import {
   autoBindClaimedModel,
+  canonicalizeModelSlug,
   formatBindingLabel,
+  isReportedModelConsistent,
   loadDemoScenarios,
   loadReferenceLibrary,
   matchReferenceModel,
@@ -103,6 +105,40 @@ describe("Model ID ↔ Claimed Model Binding", () => {
     );
 
     expect(matchReferenceModel(models, "")).toBeNull();
+
+    // 5. Smart reported_model canonicalization & consistency
+    expect(canonicalizeModelSlug("anthropic/claude-fable-5-2-20260401")).toBe("claude-fable-5.2");
+    expect(canonicalizeModelSlug("@cf/vendor/gw-gpt-4o-latest")).toBe("gpt-4o");
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "claude-fable-5-2", {
+        libraryModels: models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "claude-fable-5-2-20260401", {
+        libraryModels: models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "gw-claude-fable-5.2", {
+        libraryModels: models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("deepseek/deepseek-v3.2", "deepseek-chat", {
+        libraryModels: models,
+      })
+    ).toBe(true);
+    expect(
+      isReportedModelConsistent("anthropic/claude-fable-5.2", "claude-fable-5-1", {
+        libraryModels: models,
+      })
+    ).toBe(false);
+    expect(
+      isReportedModelConsistent("openai/gpt-4o", "gpt-4o-mini", {
+        libraryModels: models,
+      })
+    ).toBe(false);
   });
 
   it("applies auto-binding and explicit `claimed` override in runCheck, TUI check_wizard, and /api/audit", async () => {
